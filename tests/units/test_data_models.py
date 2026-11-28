@@ -1,32 +1,18 @@
-"""
-core/data_models 单元测试
+"""core/data_models 单元测试
 
 测试核心数据模型的功能。
 """
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-from pathlib import Path
+from typing import Any, cast
 
 import msgspec
+import pytest
 
-# 动态加载 core 子模块，避免触发父包的 __init__.py
-_src_dir = Path(__file__).parent.parent.parent / "src" / "nonebot_plugin_jmdownloader"
-
-
-def _load_module(name: str, file_path: Path):
-    """动态加载模块"""
-    spec = importlib.util.spec_from_file_location(name, file_path)
-    module = importlib.util.module_from_spec(spec)  # type: ignore
-    sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore
-    return module
-
-
-_enums = _load_module("core_enums", _src_dir / "core" / "enums.py")
-_data_models = _load_module("core_data_models", _src_dir / "core" / "data_models.py")
+_enums = cast(Any, sys.modules["nonebot_plugin_jmdownloader.core.enums"])
+_data_models = cast(Any, sys.modules["nonebot_plugin_jmdownloader.core.data_models"])
 
 GroupConfig = _data_models.GroupConfig
 RestrictionConfig = _data_models.RestrictionConfig
@@ -146,14 +132,40 @@ class TestRestrictionConfig:
         assert config.is_photo_restricted("67890") is True
         assert config.is_photo_restricted("11111") is False
 
-    def test_is_photo_restricted_by_tag(self):
-        """测试通过标签检查受限"""
-        config = RestrictionConfig(restricted_tags={"bad_tag", "worse_tag"})
+    def test_is_photo_restricted_by_album_and_extra_ids(self):
+        """测试通过 album_id 和 extra_ids 检查受限"""
+        config = RestrictionConfig(restricted_ids={"10000", "20002"})
+
+        assert config.is_photo_restricted("99999", [], album_id="10000") is True
+        assert (
+            config.is_photo_restricted(
+                "99999",
+                [],
+                album_id="88888",
+                extra_ids=["20001", "20002"],
+            )
+            is True
+        )
+        assert (
+            config.is_photo_restricted(
+                "99999",
+                [],
+                album_id="88888",
+                extra_ids=["20001", "20003"],
+            )
+            is False
+        )
+
+    def test_is_photo_restricted_by_tag_case_insensitive(self):
+        """测试通过标签忽略大小写检查受限，并安全跳过空值"""
+        config = RestrictionConfig(restricted_tags={"Bad_Tag", "NTR"})
 
         assert config.is_photo_restricted("12345", ["good", "bad_tag"]) is True
+        assert config.is_photo_restricted("12345", ["", "  ", "ntr"]) is True
         assert config.is_photo_restricted("12345", ["good", "fine"]) is False
         assert config.is_photo_restricted("12345", None) is False
         assert config.is_photo_restricted("12345", []) is False
+        assert config.is_photo_restricted("12345", ["", "   "]) is False
 
     def test_is_photo_restricted_both(self):
         """测试 ID 和标签都检查"""
@@ -165,15 +177,16 @@ class TestRestrictionConfig:
         # ID 受限
         assert config.is_photo_restricted("12345", ["good"]) is True
         # 标签受限
-        assert config.is_photo_restricted("99999", ["bad_tag"]) is True
+        assert config.is_photo_restricted("99999", ["BAD_TAG"]) is True
         # 两者都不受限
         assert config.is_photo_restricted("99999", ["good"]) is False
 
     def test_find_restricted_tag(self):
-        """测试查找受限标签"""
-        config = RestrictionConfig(restricted_tags={"bad1", "bad2"})
+        """测试查找受限标签（忽略大小写）"""
+        config = RestrictionConfig(restricted_tags={"bad1", "BAD2"})
 
-        assert config.find_restricted_tag(["good", "bad1", "bad2"]) == "bad1"
+        assert config.find_restricted_tag(["good", "BAD1", "bad2"]) == "BAD1"
+        assert config.find_restricted_tag(["", "bad2"]) == "bad2"
         assert config.find_restricted_tag(["good", "fine"]) is None
         assert config.find_restricted_tag(None) is None
         assert config.find_restricted_tag([]) is None
@@ -265,6 +278,44 @@ class TestUserData:
 
         remaining = data.decrease_limit(12345, 1)
         assert remaining == 4
+
+    def test_reserve_limit_and_refund_limit(self):
+        """测试原子预扣与带上限退回额度"""
+        data = UserData()
+
+        assert data.reserve_limit("u1", count=2, default_limit=5) is True
+        assert data.get_limit("u1", default=5) == 3
+
+        assert data.reserve_limit("u1", count=4, default_limit=5) is False
+        assert data.get_limit("u1", default=5) == 3
+
+        assert data.reserve_limit("u1", count=3, default_limit=5) is True
+        assert data.get_limit("u1", default=5) == 0
+
+        assert data.reserve_limit("u1", count=1, default_limit=5) is False
+
+        data.refund_limit("u1", count=2, default_limit=5)
+        assert data.get_limit("u1", default=5) == 2
+
+        # 退回不超过 default_limit
+        data.refund_limit("u1", count=10, default_limit=5)
+        assert data.get_limit("u1", default=5) == 5
+
+    def test_reserve_and_refund_edge_counts(self):
+        """测试 count=0 与负数 count 校验"""
+        data = UserData()
+
+        assert data.reserve_limit("u1", count=0, default_limit=5) is True
+        assert "u1" not in data.user_limits
+
+        data.refund_limit("u1", count=0, default_limit=5)
+        assert "u1" not in data.user_limits
+
+        with pytest.raises(ValueError, match="count"):
+            data.reserve_limit("u1", count=-1, default_limit=5)
+
+        with pytest.raises(ValueError, match="count"):
+            data.refund_limit("u1", count=-1, default_limit=5)
 
     def test_reset_all(self):
         """测试重置所有用户"""

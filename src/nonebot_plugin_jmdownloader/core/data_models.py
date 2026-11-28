@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar
 
 import msgspec
@@ -114,49 +115,48 @@ class RestrictionConfig(msgspec.Struct, omit_defaults=True):
 
     def is_photo_restricted(
         self,
-        photo_id: str,
-        photo_tags: list[str] | None = None,
+        photo_id: str | int,
+        tags: Iterable[str] | None = None,
+        *,
+        album_id: str | int | None = None,
+        extra_ids: Iterable[str | int] | None = None,
     ) -> bool:
-        """检查 photo 是否受限
+        """检查 photo / album 及其关联 ID 与标签是否受限。
 
-        当 photo ID 在禁止列表中，或 photo 包含任何禁止的标签时，返回 True。
-
-        Args:
-            photo_id: photo ID
-            photo_tags: photo 的标签 ID 列表（可选）
-
-        Returns:
-            是否受限
+        当 photo_id、album_id 或 extra_ids 命中禁止列表，
+        或 tags 中包含任意受限标签（忽略大小写）时返回 True。
         """
-        # 检查 photo ID
-        if str(photo_id) in self.restricted_ids:
+        candidate_ids = [str(photo_id)]
+        if album_id is not None:
+            candidate_ids.append(str(album_id))
+        if extra_ids is not None:
+            candidate_ids.extend(str(eid) for eid in extra_ids if eid is not None)
+
+        if any(cid and cid in self.restricted_ids for cid in candidate_ids):
             return True
 
-        # 检查标签
-        if photo_tags:
-            for tag_id in photo_tags:
-                if tag_id in self.restricted_tags:
-                    return True
-
-        return False
+        return self.find_restricted_tag(tags) is not None
 
     def find_restricted_tag(
         self,
-        photo_tags: list[str] | None = None,
+        tags: Iterable[str] | None = None,
     ) -> str | None:
-        """查找第一个受限标签
-
-        Args:
-            photo_tags: photo 的标签 ID 列表
-
-        Returns:
-            第一个匹配的受限标签 ID，或 None
-        """
-        if not photo_tags:
+        """查找第一个受限标签（忽略大小写）。"""
+        if not tags or not self.restricted_tags:
             return None
-        for tag_id in photo_tags:
-            if tag_id in self.restricted_tags:
-                return tag_id
+        normalized_restricted = {
+            tag.strip().casefold()
+            for tag in self.restricted_tags
+            if isinstance(tag, str) and tag.strip()
+        }
+        if not normalized_restricted:
+            return None
+        for tag in tags:
+            if not isinstance(tag, str):
+                continue
+            normalized = tag.strip().casefold()
+            if normalized and normalized in normalized_restricted:
+                return tag
         return None
 
 
@@ -187,6 +187,33 @@ class UserData(msgspec.Struct, omit_defaults=True):
         new_limit = max(0, current - amount)
         self.user_limits[user_id] = new_limit
         return new_limit
+
+    def reserve_limit(
+        self, user_id: str | int, count: int = 1, default_limit: int = 5
+    ) -> bool:
+        """检查并扣减指定次数，额度不足时返回 False 且不修改记录。"""
+        if count < 0:
+            raise ValueError("count 不能为负数")
+        if count == 0:
+            return True
+        key = str(user_id)
+        current = self.get_limit(key, default_limit)
+        if current < count:
+            return False
+        self.user_limits[key] = current - count
+        return True
+
+    def refund_limit(
+        self, user_id: str | int, count: int = 1, default_limit: int = 5
+    ) -> None:
+        """退回指定次数，上限不超过 default_limit。"""
+        if count < 0:
+            raise ValueError("count 不能为负数")
+        if count == 0:
+            return
+        key = str(user_id)
+        current = self.get_limit(key, default_limit)
+        self.user_limits[key] = min(default_limit, current + count)
 
     def reset_all(self, limit: int) -> int:
         count = len(self.user_limits)

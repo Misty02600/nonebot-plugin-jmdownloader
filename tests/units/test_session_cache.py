@@ -1,12 +1,15 @@
-"""
-SessionCache 单元测试
+"""SessionCache 单元测试
 
 测试搜索会话缓存的功能。
 """
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import time
+
+import pytest
 
 from nonebot_plugin_jmdownloader.infra.search_session import SessionCache
 
@@ -18,11 +21,18 @@ class TestSessionCacheBasic:
         """测试默认值"""
         cache = SessionCache()
         assert cache.default_page_size == 20
+        assert cache.maxsize == 2048
 
     def test_custom_values(self):
         """测试自定义值"""
-        cache = SessionCache(default_page_size=50, ttl=3600)
+        cache = SessionCache(default_page_size=50, ttl=3600, maxsize=128)
         assert cache.default_page_size == 50
+        assert cache.maxsize == 128
+
+    @pytest.mark.parametrize("bad_maxsize", [0, -10])
+    def test_invalid_maxsize_rejected(self, bad_maxsize: int):
+        with pytest.raises(ValueError, match="maxsize"):
+            SessionCache(maxsize=bad_maxsize)
 
 
 class TestSessionCacheCreate:
@@ -130,8 +140,8 @@ class TestSessionCacheRemove:
         assert cache.get(12345) is None
 
 
-class TestSessionCacheTTL:
-    """SessionCache TTL 功能测试"""
+class TestSessionCacheTTLAndBounds:
+    """SessionCache TTL 与容量上限测试"""
 
     def test_ttl_expiration(self):
         """测试 TTL 过期"""
@@ -161,9 +171,21 @@ class TestSessionCacheTTL:
         # 应该过期了
         assert cache.get("user1") is None
 
+    def test_maxsize_eviction(self):
+        """测试超出 maxsize 时按上限淘汰旧条目"""
+        cache = SessionCache(maxsize=2, ttl=60)
+        cache.create("user1", "q1", ["1"])
+        cache.create("user2", "q2", ["2"])
+        cache.create("user3", "q3", ["3"])
 
-class TestSessionCacheIsolation:
-    """SessionCache 用户隔离测试"""
+        assert len(cache._cache) == 2
+        assert cache.get("user1") is None
+        assert cache.get("user2") is not None
+        assert cache.get("user3") is not None
+
+
+class TestSessionCacheIsolationAndLocks:
+    """SessionCache 用户隔离与分页互斥锁测试"""
 
     def test_user_isolation(self):
         """测试不同用户的会话隔离"""
@@ -186,3 +208,48 @@ class TestSessionCacheIsolation:
 
         assert cache.get("user1") is None
         assert cache.get("user2") is not None
+
+    async def test_get_lock_serializes_same_user_and_isolates_others(self):
+        """测试同用户锁串行化与不同用户锁隔离"""
+        cache = SessionCache()
+        lock_a1 = cache.get_lock("123")
+        lock_a2 = cache.get_lock(123)
+        lock_b = cache.get_lock("456")
+
+        assert lock_a1 is lock_a2
+        assert lock_a1 is not lock_b
+
+        events: list[str] = []
+
+        async def worker(name: str) -> None:
+            async with cache.get_lock("123"):
+                events.append(f"enter-{name}")
+                await asyncio.sleep(0.02)
+                events.append(f"exit-{name}")
+
+        await asyncio.gather(worker("1"), worker("2"))
+        assert events in (
+            ["enter-1", "exit-1", "enter-2", "exit-2"],
+            ["enter-2", "exit-2", "enter-1", "exit-1"],
+        )
+
+    async def test_get_lock_garbage_collected_when_unused(self):
+        """测试无引用后弱引用锁可被自动回收"""
+        cache = SessionCache()
+        lock = cache.get_lock("ephemeral_user")
+        assert "ephemeral_user" in cache._locks
+
+        del lock
+        gc.collect()
+        assert "ephemeral_user" not in cache._locks
+
+    def test_get_lock_safe_across_event_loops(self):
+        """测试跨事件循环调用 get_lock 不触发事件循环绑定错误"""
+        cache = SessionCache()
+
+        async def acquire_once() -> None:
+            async with cache.get_lock("loop_user"):
+                await asyncio.sleep(0)
+
+        asyncio.run(acquire_once())
+        asyncio.run(acquire_once())
