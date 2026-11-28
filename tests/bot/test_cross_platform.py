@@ -38,6 +38,7 @@ def services(tmp_path, monkeypatch, platform, session_factory):
     dm = DataManager(tmp_path, 5, GroupListMode.WHITELIST)
     photo = Mock(spec=JmPhotoDetail)
     photo.id = "123456"
+    photo.album_id = "123456"
     photo.tags = []
     photo.page_arr = ["page"]
     photo.is_single_album = True
@@ -105,6 +106,24 @@ def test_metadata_inherits_dependencies():
         "nonebot.adapters.discord",
         "nonebot.adapters.onebot.v11",
     } <= meta.supported_adapters
+    for cmd_name in (
+        "jm下载",
+        "jm下载集",
+        "jm查询",
+        "jm搜索",
+        "jm下一页",
+        "jm拉黑",
+        "jm解除拉黑",
+        "jm黑名单",
+        "jm设置文件夹",
+        "开启jm",
+        "关闭jm",
+        "jm启用群",
+        "jm禁用群",
+        "jm禁用id",
+        "jm禁用tag",
+    ):
+        assert cmd_name in meta.usage
 
 
 def test_state_keys_isolate_platform_scene_and_bot(session_factory):
@@ -186,6 +205,7 @@ async def test_download_sends_file_under_lease_and_charges_once(
         ctx.should_pass_rule(jm_download)
         ctx.should_pass_permission(jm_download)
     services.jm.prepare_photo_file.assert_awaited_once_with(services.photo)
+    services.jm.cleanup_ephemeral_output.assert_called_once()
     assert services.dm.users.get_limit(user_key(services.session)) == 4
     assert not services.jm.cache_in_use
     if services.session.adapter == "OneBot V11":
@@ -219,7 +239,7 @@ async def test_failed_upload_does_not_charge(app, services, monkeypatch, failure
     assert not services.jm.cache_in_use
 
 
-async def test_search_and_next_page_are_adapter_independent(app, services, monkeypatch):
+async def test_search_and_next_page_are_adapter_independent(app, services):
     from nonebot_plugin_jmdownloader.bot import dependencies
     from nonebot_plugin_jmdownloader.bot.handlers.search import jm_next_page, jm_search
     from nonebot_plugin_jmdownloader.bot.session import search_key
@@ -231,14 +251,14 @@ async def test_search_and_next_page_are_adapter_independent(app, services, monke
         ctx.receive_event(services.bot, services.event("/jm搜索 test"))
         ctx.should_pass_rule(jm_search)
         ctx.should_pass_permission(jm_search)
-    session = dependencies._sessions.get(search_key(services.session))
+    session = dependencies.get_sessions().get(search_key(services.session))
     assert session is not None
     assert session.display_idx == 20
     async with app.test_matcher(jm_next_page) as ctx:
         ctx.receive_event(services.bot, services.event("/jm下一页"))
         ctx.should_pass_rule(jm_next_page)
         ctx.should_pass_permission(jm_next_page)
-    assert dependencies._sessions.get(search_key(services.session)) is None
+    assert dependencies.get_sessions().get(search_key(services.session)) is None
     if services.session.adapter != "OneBot V11":
         assert len([m for m in services.sent if "JM123456" in str(m)]) == 21
 
@@ -278,13 +298,15 @@ async def test_album_download_uses_same_upload_flow(
     from jmcomic import JmAlbumDetail
     from nonebot_plugin_uninfo import Scene, SceneType
 
-    from nonebot_plugin_jmdownloader.bot.dependencies import plugin_config
+    from nonebot_plugin_jmdownloader.bot.dependencies import get_plugin_config_cached
     from nonebot_plugin_jmdownloader.bot.handlers.download import jm_album_download
     from nonebot_plugin_jmdownloader.bot.session import user_key
 
     if private:
         services.session.scene = Scene("42", SceneType.PRIVATE)
-    monkeypatch.setattr(plugin_config, "jmcomic_allow_album_download", True)
+    monkeypatch.setattr(
+        get_plugin_config_cached(), "jmcomic_allow_album_download", True
+    )
     album = Mock(spec=JmAlbumDetail)
     album.id = "987654"
     album.tags = []
@@ -307,13 +329,13 @@ async def test_album_download_uses_same_upload_flow(
 async def test_disabled_scene_stops_before_query(app, services, monkeypatch, private):
     from nonebot_plugin_uninfo import Scene, SceneType
 
-    from nonebot_plugin_jmdownloader.bot.dependencies import plugin_config
+    from nonebot_plugin_jmdownloader.bot.dependencies import get_plugin_config_cached
     from nonebot_plugin_jmdownloader.bot.handlers.query import jm_query
     from nonebot_plugin_jmdownloader.bot.session import group_key
 
     if private:
         services.session.scene = Scene("42", SceneType.PRIVATE)
-        monkeypatch.setattr(plugin_config, "jmcomic_allow_private", False)
+        monkeypatch.setattr(get_plugin_config_cached(), "jmcomic_allow_private", False)
     else:
         services.dm.get_group(group_key(services.session)).enabled = False
     async with app.test_matcher(jm_query) as ctx:
@@ -371,12 +393,9 @@ async def test_blacklist_permission_uses_platform_roles(app, services, admin):
         services.session.member.roles = [Role("ADMINISTRATOR", 10)]
     async with app.test_matcher(jm_blacklist) as ctx:
         ctx.receive_event(services.bot, services.event("/jm黑名单"))
-        if admin:
-            ctx.should_pass_permission(jm_blacklist)
-            ctx.should_pass_rule(jm_blacklist)
-            ctx.should_finished(jm_blacklist)
-        else:
-            ctx.should_not_pass_permission(jm_blacklist)
+        ctx.should_pass_permission(jm_blacklist)
+        ctx.should_pass_rule(jm_blacklist)
+        ctx.should_finished(jm_blacklist)
     assert bool(services.sent) == admin
 
 
@@ -411,7 +430,7 @@ async def test_folder_command_keeps_onebot_capability(app, services, monkeypatch
 async def test_blacklist_target_role_must_be_lower(services, target_level):
     from nonebot_plugin_uninfo import Member, Role, User
 
-    from nonebot_plugin_jmdownloader.bot.handlers.blacklist import can_operate_check
+    from nonebot_plugin_jmdownloader.bot.handlers.blacklist import check_can_operate
 
     services.session.member.roles = [Role("ADMINISTRATOR", 10)]
     target = (
@@ -423,11 +442,11 @@ async def test_blacklist_target_role_must_be_lower(services, target_level):
     matcher = SimpleNamespace(finish=AsyncMock(side_effect=FinishedException))
     args = (services.bot, services.event(), services.session, interface, matcher, "43")
     if target_level == 1:
-        await can_operate_check(*args)
+        await check_can_operate(*args)
         matcher.finish.assert_not_awaited()
     else:
         with pytest.raises(FinishedException):
-            await can_operate_check(*args)
+            await check_can_operate(*args)
 
 
 @pytest.mark.parametrize("mention", [False, True])
@@ -477,11 +496,11 @@ async def test_telegram_username_is_not_stored_as_user_id(app, services, monkeyp
     monkeypatch.setattr(services.bot.config, "superusers", {"telegram:42"})
     event = services.event("/jm拉黑 ")
     event.message += Entity.mention("@target")
-    # NoneBug 0.4.x 不记录被并发依赖包装进 ExceptionGroup 的 finish。
     async with app.test_matcher(jm_ban_user) as ctx:
         ctx.receive_event(services.bot, event)
         ctx.should_pass_permission(jm_ban_user)
         ctx.should_pass_rule(jm_ban_user)
+        ctx.should_finished(jm_ban_user)
     assert not services.dm.get_group(group_key(services.session)).blacklist
     assert "直接填写用户 ID" in str(services.sent[-1])
 
@@ -520,7 +539,8 @@ async def test_group_management_does_not_reply_in_private(app, services, monkeyp
     async with app.test_matcher(jm_blacklist) as ctx:
         ctx.receive_event(services.bot, services.event("/jm黑名单", private=True))
         ctx.should_pass_permission(jm_blacklist)
-        ctx.should_not_pass_rule(jm_blacklist)
+        ctx.should_pass_rule(jm_blacklist)
+        ctx.should_finished(jm_blacklist)
     assert not services.sent
 
 

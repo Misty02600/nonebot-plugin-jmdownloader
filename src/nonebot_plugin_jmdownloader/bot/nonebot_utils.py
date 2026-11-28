@@ -1,10 +1,12 @@
 """通用消息发送，以及仅 OneBot V11 提供的文件夹上传能力。"""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from nonebot import logger
 from nonebot.adapters import Bot, Event
-from nonebot.exception import ActionFailed, NetworkError
+from nonebot.exception import MatcherException
 from nonebot_plugin_alconna import CustomNode, File, Reference, UniMessage
 from nonebot_plugin_alconna.uniseg import Receipt, SerializeFailed
 from nonebot_plugin_uninfo import Session
@@ -14,7 +16,7 @@ from .session import is_onebot_v11
 
 async def send_forward_msg(
     bot: Bot, event: Event, messages: list[UniMessage], title: str
-):
+) -> None:
     """优先合并转发；不支持时逐条发送，保留结果边界。"""
     if not messages:
         return
@@ -28,13 +30,16 @@ async def send_forward_msg(
             await message.send(target=event, bot=bot)
 
 
-async def recall_progress(receipt: Receipt) -> None:
-    """进度消息撤回失败不影响已经完成的业务操作。"""
-    if receipt.recallable:
-        try:
-            await receipt.recall()
-        except (ActionFailed, NetworkError):
-            logger.debug("无法撤回搜索进度消息")
+async def recall_progress(receipt: Receipt | None) -> None:
+    """进度消息撤回失败不影响已经完成的业务操作；绝不吞噬流控或取消异常。"""
+    if receipt is None or not receipt.recallable:
+        return
+    try:
+        await receipt.recall()
+    except MatcherException:
+        raise
+    except Exception:
+        logger.debug("无法撤回搜索进度消息", exc_info=True)
 
 
 async def send_file(
@@ -55,7 +60,11 @@ async def send_file(
                 name=name,
             )
         else:
-            params = {"group_id": int(session.scene.id), "file": path, "name": name}
+            params: dict[str, object] = {
+                "group_id": int(session.scene.id),
+                "file": path,
+                "name": name,
+            }
             if folder_id:
                 params["folder_id"] = folder_id
             await bot.call_api("upload_group_file", **params)

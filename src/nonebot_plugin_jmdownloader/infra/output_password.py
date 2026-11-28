@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 
 import pikepdf
 import pyzipper
 
 from ..core.enums import OutputFormat
+
+MAX_ZIP_VALIDATION_BYTES = 512 * 1024 * 1024
+_ZIP_READ_CHUNK_SIZE = 64 * 1024
 
 
 def resolve_output_password(template: str | None, content_id: str | int) -> str | None:
@@ -33,29 +35,46 @@ def validate_output_file(
 
 def _validate_pdf(output_path: Path, password: str | None) -> bool:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            with pikepdf.open(output_path, password=password or "") as pdf:
-                return pdf.is_encrypted is (password is not None)
+        with pikepdf.open(output_path, password="") as pdf:
+            if not pdf.is_encrypted:
+                return password is None
+            if password is None:
+                return False
+    except pikepdf.PasswordError:
+        if password is None:
+            return False
     except Exception:
         return False
 
-
-def _read_first_zip_entry(output_path: Path, password: str | None) -> bool | None:
-    with pyzipper.AESZipFile(output_path, "r") as archive:
-        info = next((item for item in archive.infolist() if not item.is_dir()), None)
-        if info is None:
-            return None
-        if password is not None:
-            archive.setpassword(password.encode())
-        with archive.open(info, "r") as entry:
-            entry.read(1)
-        return bool(info.flag_bits & 0x1)
+    try:
+        with pikepdf.open(output_path, password=password) as pdf:
+            return pdf.is_encrypted
+    except Exception:
+        return False
 
 
 def _validate_zip(output_path: Path, password: str | None) -> bool:
+    expected_encrypted = password is not None
     try:
-        encrypted = _read_first_zip_entry(output_path, password)
+        with pyzipper.AESZipFile(output_path, "r") as archive:
+            entries = [item for item in archive.infolist() if not item.is_dir()]
+            if not entries:
+                return False
+            if password is not None:
+                archive.setpassword(password.encode("utf-8"))
+
+            total_read = 0
+            for info in entries:
+                is_encrypted = bool(info.flag_bits & 0x1)
+                if is_encrypted is not expected_encrypted:
+                    return False
+                if info.file_size > MAX_ZIP_VALIDATION_BYTES - total_read:
+                    return False
+                with archive.open(info, "r") as entry:
+                    while chunk := entry.read(_ZIP_READ_CHUNK_SIZE):
+                        total_read += len(chunk)
+                        if total_read > MAX_ZIP_VALIDATION_BYTES:
+                            return False
     except Exception:
         return False
-    return encrypted is not None and encrypted is (password is not None)
+    return True

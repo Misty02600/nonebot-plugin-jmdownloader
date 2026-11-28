@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from jmcomic import JmOption, create_option_by_str
+from jmcomic import DirRule, JmModuleConfig, JmOption
 
 from ..core.enums import OutputFormat
 
@@ -29,8 +30,72 @@ class JMOptionContext:
     modify_md5: bool = False
 
 
-def _build_plugin_block(config: JMOptionContext, mode: DownloadMode, quote) -> str:
-    """根据输出格式和模式构建插件配置块。
+class _LiteralDirRule(DirRule):
+    """不对 base_dir 执行 ${ENV} 环境变量替换的路径规则。"""
+
+    def __init__(
+        self,
+        rule: str,
+        base_dir: str | None = None,
+        normalize_zh: str | None = None,
+    ):
+        self.base_dir = os.path.abspath(
+            base_dir if base_dir is not None else os.getcwd()
+        )
+        self.rule_dsl = rule
+        self.normalize_zh = normalize_zh
+        self.parser_list = self.get_rule_parser_list(rule)
+
+
+class _LiteralJmOption(JmOption):
+    """禁用字符串字段 ${ENV} DSL 展开的 JmOption 子类。"""
+
+    def __init__(
+        self,
+        dir_rule: dict[str, Any],
+        download: dict[str, Any],
+        client: dict[str, Any],
+        plugins: dict[str, Any],
+        filepath: str | None = None,
+        call_after_init_plugin: bool = False,
+    ):
+        safe_dir_rule = {**dir_rule, "base_dir": "."}
+        super().__init__(
+            dir_rule=safe_dir_rule,
+            download=download,
+            client=client,
+            plugins=plugins,
+            filepath=filepath,
+            call_after_init_plugin=False,
+        )
+        self.dir_rule = _LiteralDirRule(**dir_rule)
+        if call_after_init_plugin:
+            self.call_all_plugin("after_init", safe=True)
+
+    def fix_kwargs(self, kwargs: dict[str, Any] | None) -> dict[str, Any]:
+        """校验插件 kwargs 键类型，但不执行 ${ENV} 环境变量替换。"""
+        if kwargs is None:
+            return {}
+        if not isinstance(kwargs, dict):
+            raise TypeError(f"插件的 kwargs 参数必须为 dict，实际为 {type(kwargs)}")
+
+        normalized: dict[str, Any] = {}
+        for key, value in kwargs.items():
+            if isinstance(key, str):
+                normalized[key] = value
+            elif isinstance(key, (int, float)):
+                normalized[str(key)] = value
+            else:
+                raise TypeError(
+                    f"插件 kwargs 字段 {key!r} 类型有误，预期为 str，实际为 {type(key)}"
+                )
+        return normalized
+
+
+def _build_plugin_entry(
+    config: JMOptionContext, mode: DownloadMode
+) -> tuple[str, list[dict[str, Any]]]:
+    """根据输出格式和模式构建结构化插件配置。
 
     mode="photo": after_photo 触发，用于单章节下载
     mode="album": after_album 触发，用于本子集下载
@@ -40,25 +105,28 @@ def _build_plugin_block(config: JMOptionContext, mode: DownloadMode, quote) -> s
 
     match config.output_format:
         case OutputFormat.PDF:
-            return f"""  {hook}:
-    - plugin: img2pdf
-      kwargs:
-        pdf_dir: {quote(config.cache_dir)}
-        filename_rule: {quote(filename_rule)}
-"""
+            entry: dict[str, Any] = {
+                "plugin": "img2pdf",
+                "kwargs": {
+                    "pdf_dir": config.cache_dir,
+                    "filename_rule": filename_rule,
+                },
+            }
         case OutputFormat.ZIP:
-            level = "photo" if mode == "photo" else "album"
-            return f"""  {hook}:
-    - plugin: zip
-      kwargs:
-        zip_dir: {quote(config.cache_dir)}
-        filename_rule: {quote(filename_rule)}
-        level: {level}
-        suffix: zip
-        delete_original_file: false
-"""
+            entry = {
+                "plugin": "zip",
+                "log": False,
+                "kwargs": {
+                    "zip_dir": config.cache_dir,
+                    "filename_rule": filename_rule,
+                    "suffix": "zip",
+                    "delete_original_file": False,
+                },
+            }
         case _:
             raise ValueError(f"不支持的输出格式: {config.output_format!r}")
+
+    return hook, [entry]
 
 
 def create_jm_option(config: JMOptionContext, mode: DownloadMode = "photo") -> JmOption:
@@ -67,47 +135,38 @@ def create_jm_option(config: JMOptionContext, mode: DownloadMode = "photo") -> J
     mode="photo": 单章节下载（after_photo 插件）
     mode="album": 本子集下载（after_album 插件）
     """
+    hook, plugin_entries = _build_plugin_entry(config, mode)
 
-    def quote(value: str) -> str:
-        """安全地引用 YAML 字符串值"""
-        escaped = value.replace("'", "''")
-        return f"'{escaped}'"
+    option_dict: dict[str, Any] = {
+        "version": JmModuleConfig.JM_OPTION_VER,
+        "log": config.log,
+        "client": {
+            "impl": "api",
+            "retry_times": 1,
+            "postman": {
+                "meta_data": {
+                    "proxies": config.proxies,
+                },
+            },
+        },
+        "download": {
+            "image": {
+                "suffix": ".jpg",
+            },
+            "threading": {
+                "image": config.thread_count,
+            },
+        },
+        "dir_rule": {
+            "base_dir": config.cache_dir,
+            "rule": "Bd_Pid",
+        },
+        "plugins": {
+            hook: plugin_entries,
+        },
+    }
 
-    login_block = ""
-    if config.username and config.password:
-        login_block = f"""  after_init:
-    - plugin: login
-      kwargs:
-        username: {quote(config.username)}
-        password: {quote(config.password)}
-"""
-
-    plugin_block = _build_plugin_block(config, mode, quote)
-
-    yaml_config = f"""\
-log: {config.log}
-
-client:
-  impl: api
-  retry_times: 1
-  postman:
-    meta_data:
-      proxies: {quote(config.proxies)}
-
-download:
-  image:
-    suffix: .jpg
-  threading:
-    image: {config.thread_count}
-
-dir_rule:
-  base_dir: {quote(config.cache_dir)}
-  rule: Bd_Pid
-
-plugins:
-{login_block}{plugin_block}"""
-
-    return create_option_by_str(yaml_config, mode="yml")
+    return _LiteralJmOption.construct(option_dict)
 
 
 def copy_option_with_password(
