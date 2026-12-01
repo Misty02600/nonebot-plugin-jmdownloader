@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -36,20 +36,13 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
-# Unit test / coverage reports
-htmlcov/
+# Unit test reports and caches
 .tox/
 .nox/
-.coverage
-.coverage.*
 .cache
 nosetests.xml
-coverage.xml
-*.cover
-*.py.cover
 .hypothesis/
 .pytest_cache/
-cover/
 
 # Translations
 *.mo
@@ -226,15 +219,9 @@ __marimo__/
 !.vscode/*.code-snippets
 
 # local
-cache/
-data/
-config/
+/cache/
+/data/
+/config/
 
 .DS_Store
 junit.xml
-
-# AI
-instructions/
-AGENT.md
-.agent/rules/
-memory-bank/

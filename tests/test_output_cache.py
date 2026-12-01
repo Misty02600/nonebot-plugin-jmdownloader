@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import threading
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from nonebot_plugin_jmdownloader.core.enums import OutputFormat
-
-output_cache_module = cast(
-    Any, sys.modules["nonebot_plugin_jmdownloader.infra.output_cache"]
-)
-OutputCache = output_cache_module.OutputCache
+if TYPE_CHECKING:
+    from nonebot_plugin_jmdownloader.infra.output_cache import OutputCache
 
 
 class DummyLogger:
@@ -26,7 +21,10 @@ class DummyLogger:
         pass
 
 
-def _create_cache(cache_dir: Path) -> Any:
+def _create_cache(cache_dir: Path) -> OutputCache:
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+    from nonebot_plugin_jmdownloader.infra.output_cache import OutputCache
+
     return OutputCache(
         cache_dir,
         OutputFormat.PDF,

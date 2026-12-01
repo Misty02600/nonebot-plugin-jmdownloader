@@ -6,32 +6,7 @@ core/data_models 单元测试
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
-
 import msgspec
-
-# 动态加载 core 子模块，避免触发父包的 __init__.py
-_src_dir = Path(__file__).parent.parent.parent / "src" / "nonebot_plugin_jmdownloader"
-
-
-def _load_module(name: str, file_path: Path):
-    """动态加载模块"""
-    spec = importlib.util.spec_from_file_location(name, file_path)
-    module = importlib.util.module_from_spec(spec)  # type: ignore
-    sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore
-    return module
-
-
-_enums = _load_module("core_enums", _src_dir / "core" / "enums.py")
-_data_models = _load_module("core_data_models", _src_dir / "core" / "data_models.py")
-
-GroupConfig = _data_models.GroupConfig
-RestrictionConfig = _data_models.RestrictionConfig
-UserData = _data_models.UserData
-GroupListMode = _enums.GroupListMode
 
 
 class TestGroupConfig:
@@ -39,6 +14,8 @@ class TestGroupConfig:
 
     def test_default_values(self):
         """测试默认值"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+
         group = GroupConfig()
         assert group.folder_id is None
         assert group.enabled is msgspec.UNSET
@@ -46,6 +23,8 @@ class TestGroupConfig:
 
     def test_custom_values(self):
         """测试自定义值"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+
         group = GroupConfig(
             folder_id="folder123",
             enabled=True,
@@ -57,6 +36,9 @@ class TestGroupConfig:
 
     def test_is_enabled_whitelist_mode(self):
         """测试 is_enabled 白名单模式：True 和 UNSET 可以，False 不能"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+        from nonebot_plugin_jmdownloader.core.enums import GroupListMode
+
         group_unset = GroupConfig()
         group_enabled = GroupConfig(enabled=True)
         group_disabled = GroupConfig(enabled=False)
@@ -68,6 +50,9 @@ class TestGroupConfig:
 
     def test_is_enabled_blacklist_mode(self):
         """测试 is_enabled 黑名单模式：只有 True 可以"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+        from nonebot_plugin_jmdownloader.core.enums import GroupListMode
+
         group_unset = GroupConfig()
         group_enabled = GroupConfig(enabled=True)
         group_disabled = GroupConfig(enabled=False)
@@ -79,6 +64,8 @@ class TestGroupConfig:
 
     def test_serialization(self):
         """测试序列化和反序列化"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+
         group = GroupConfig(
             folder_id="folder123",
             enabled=True,
@@ -93,6 +80,8 @@ class TestGroupConfig:
 
     def test_omit_defaults_serialization(self):
         """测试默认值省略序列化"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+
         group = GroupConfig()
         encoded = msgspec.json.encode(group)
         # 默认值应该被省略
@@ -100,6 +89,8 @@ class TestGroupConfig:
 
     def test_mutable_default_isolation(self):
         """测试可变默认值隔离"""
+        from nonebot_plugin_jmdownloader.core.data_models import GroupConfig
+
         group1 = GroupConfig()
         group2 = GroupConfig()
         group1.blacklist.add("user1")
@@ -111,12 +102,16 @@ class TestRestrictionConfig:
 
     def test_default_values(self):
         """测试默认值"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig()
         assert config.restricted_tags == set()
         assert config.restricted_ids == set()
 
     def test_ensure_defaults_empty(self):
         """测试 ensure_defaults 填充默认值"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig()
         modified = config.ensure_defaults()
 
@@ -128,6 +123,8 @@ class TestRestrictionConfig:
 
     def test_ensure_defaults_already_set(self):
         """测试 ensure_defaults 不覆盖已有值"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(
             restricted_tags={"custom_tag"},
             restricted_ids={"999999"},
@@ -140,6 +137,8 @@ class TestRestrictionConfig:
 
     def test_is_photo_restricted_by_id(self):
         """测试通过 ID 检查受限"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(restricted_ids={"12345", "67890"})
 
         assert config.is_photo_restricted("12345") is True
@@ -148,6 +147,8 @@ class TestRestrictionConfig:
 
     def test_is_photo_restricted_by_tag(self):
         """测试通过标签检查受限"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(restricted_tags={"bad_tag", "worse_tag"})
 
         assert config.is_photo_restricted("12345", ["good", "bad_tag"]) is True
@@ -157,6 +158,8 @@ class TestRestrictionConfig:
 
     def test_is_photo_restricted_both(self):
         """测试 ID 和标签都检查"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(
             restricted_ids={"12345"},
             restricted_tags={"bad_tag"},
@@ -171,6 +174,8 @@ class TestRestrictionConfig:
 
     def test_find_restricted_tag(self):
         """测试查找受限标签"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(restricted_tags={"bad1", "bad2"})
 
         assert config.find_restricted_tag(["good", "bad1", "bad2"]) == "bad1"
@@ -180,6 +185,8 @@ class TestRestrictionConfig:
 
     def test_serialization(self):
         """测试序列化和反序列化"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         config = RestrictionConfig(
             restricted_tags={"tag1", "tag2"},
             restricted_ids={"111", "222"},
@@ -192,12 +199,16 @@ class TestRestrictionConfig:
 
     def test_default_restricted_tags(self):
         """测试默认受限标签常量"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         assert "獵奇" in RestrictionConfig.DEFAULT_RESTRICTED_TAGS
         assert "重口" in RestrictionConfig.DEFAULT_RESTRICTED_TAGS
         assert "YAOI" in RestrictionConfig.DEFAULT_RESTRICTED_TAGS
 
     def test_default_restricted_ids(self):
         """测试默认受限 ID 常量"""
+        from nonebot_plugin_jmdownloader.core.data_models import RestrictionConfig
+
         assert "136494" in RestrictionConfig.DEFAULT_RESTRICTED_IDS
         assert "323666" in RestrictionConfig.DEFAULT_RESTRICTED_IDS
 
@@ -207,28 +218,38 @@ class TestUserData:
 
     def test_default_values(self):
         """测试默认值"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData()
         assert data.user_limits == {}
 
     def test_get_limit_default(self):
         """测试获取默认限制"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData()
         assert data.get_limit("user1") == 5
         assert data.get_limit("user1", default=10) == 10
 
     def test_get_limit_existing(self):
         """测试获取已存在的限制"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 3})
         assert data.get_limit("user1") == 3
         assert data.get_limit("user1", default=10) == 3
 
     def test_get_limit_int_user_id(self):
         """测试使用 int 类型 user_id"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"12345": 7})
         assert data.get_limit(12345) == 7
 
     def test_has_limit(self):
         """测试检查是否有剩余次数"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 3, "user2": 0})
 
         assert data.has_limit("user1") is True
@@ -237,6 +258,8 @@ class TestUserData:
 
     def test_decrease_limit(self):
         """测试减少限制"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 5})
 
         remaining = data.decrease_limit("user1", 2)
@@ -245,6 +268,8 @@ class TestUserData:
 
     def test_decrease_limit_floor_zero(self):
         """测试减少限制不低于 0"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 2})
 
         remaining = data.decrease_limit("user1", 10)
@@ -253,6 +278,8 @@ class TestUserData:
 
     def test_decrease_limit_new_user(self):
         """测试减少新用户的限制（使用默认值）"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData()
 
         remaining = data.decrease_limit("new_user", 1, default=5)
@@ -261,6 +288,8 @@ class TestUserData:
 
     def test_decrease_limit_int_user_id(self):
         """测试使用 int 类型 user_id"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"12345": 5})
 
         remaining = data.decrease_limit(12345, 1)
@@ -268,6 +297,8 @@ class TestUserData:
 
     def test_reset_all(self):
         """测试重置所有用户"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 1, "user2": 2, "user3": 3})
 
         count = data.reset_all(10)
@@ -278,12 +309,16 @@ class TestUserData:
 
     def test_reset_all_empty(self):
         """测试重置空数据"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData()
         count = data.reset_all(10)
         assert count == 0
 
     def test_serialization(self):
         """测试序列化和反序列化"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data = UserData(user_limits={"user1": 3, "user2": 7})
         encoded = msgspec.json.encode(data)
         decoded = msgspec.json.decode(encoded, type=UserData)
@@ -292,6 +327,8 @@ class TestUserData:
 
     def test_mutable_default_isolation(self):
         """测试可变默认值隔离"""
+        from nonebot_plugin_jmdownloader.core.data_models import UserData
+
         data1 = UserData()
         data2 = UserData()
         data1.user_limits["user1"] = 5

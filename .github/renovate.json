@@ -8,7 +8,10 @@
   ],
   "automergeStrategy": "rebase",
   "platformAutomerge": false,
-  "onboarding": false,
+  "timezone": "Asia/Shanghai",
+  "schedule": [
+    "before 6am on monday"
+  ],
   "prConcurrentLimit": 3,
   "packageRules": [
     {

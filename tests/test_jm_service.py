@@ -3,27 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pikepdf
 import pytest
 import pyzipper
 
-from nonebot_plugin_jmdownloader.core.enums import OutputFormat
-
-jm_service_module = cast(
-    Any, sys.modules["nonebot_plugin_jmdownloader.infra.jm_service"]
-)
-jm_option_module = cast(Any, sys.modules["nonebot_plugin_jmdownloader.infra.jm_option"])
-output_password = cast(
-    Any, sys.modules["nonebot_plugin_jmdownloader.infra.output_password"]
-)
-JMOptionContext = jm_option_module.JMOptionContext
-JMService = jm_service_module.JMService
+if TYPE_CHECKING:
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
 
 
 class DummyLogger:
@@ -76,6 +66,8 @@ def _write_zip(path: Path, password: str | None) -> None:
 def _write_output(
     path: Path, output_format: OutputFormat, password: str | None
 ) -> None:
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+
     if output_format == OutputFormat.PDF:
         _write_pdf(path, password)
     else:
@@ -84,6 +76,9 @@ def _write_output(
 
 class TestConstruction:
     def test_constructor_rejects_unsupported_output_format(self):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         config = JMOptionContext(
             cache_dir="cache",
             output_format=cast(Any, "rar"),
@@ -98,6 +93,11 @@ class TestRequestOptionIsolation:
     async def test_concurrent_ids_use_isolated_passwords(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra import jm_service
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         captured: dict[str, str] = {}
 
         class FakeDownloader:
@@ -116,7 +116,7 @@ class TestRequestOptionIsolation:
                     "encrypt"
                 ]["password"]
 
-        monkeypatch.setattr(jm_service_module, "JmDownloader", FakeDownloader)
+        monkeypatch.setattr(jm_service, "JmDownloader", FakeDownloader)
         service = JMService(
             JMOptionContext(
                 cache_dir=str(tmp_path),
@@ -140,15 +140,19 @@ class TestDownload:
     async def test_download_photo_raises_when_client_init_fails(
         self, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra import jm_service
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         config = JMOptionContext(cache_dir="cache")
-        option = jm_service_module.create_jm_option(config)
+        option = jm_service.create_jm_option(config)
 
         def fail_build_client():
             raise OSError("network down")
 
         monkeypatch.setattr(option, "build_jm_client", fail_build_client)
         monkeypatch.setattr(
-            jm_service_module,
+            jm_service,
             "create_jm_option",
             lambda _config, mode="photo": option,
         )
@@ -162,6 +166,10 @@ class TestDownload:
     async def test_download_album_does_not_mutate_shared_album(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra import jm_service
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         captured: list[Any] = []
         captured_options: list[Any] = []
 
@@ -179,7 +187,7 @@ class TestDownload:
                 captured.append(album)
                 captured_options.append(self.option)
 
-        monkeypatch.setattr(jm_service_module, "JmDownloader", FakeDownloader)
+        monkeypatch.setattr(jm_service, "JmDownloader", FakeDownloader)
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path), pdf_password="{id}"),
             logger=cast(Any, DummyLogger()),
@@ -204,6 +212,11 @@ class TestPrepareOutput:
     async def test_prepare_album_file_uses_album_id_and_selection_output_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra import output_password
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path), pdf_password="album-{id}"),
             logger=cast(Any, DummyLogger()),
@@ -227,13 +240,18 @@ class TestPrepareOutput:
         )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("output_format", list(OutputFormat))
+    @pytest.mark.parametrize("output_format", ["pdf", "zip"])
     async def test_valid_cache_is_reused(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        output_format: OutputFormat,
+        output_format: str,
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
+        output_format = OutputFormat(output_format)
         password = "password-{id}"
         service = JMService(
             JMOptionContext(
@@ -270,6 +288,11 @@ class TestPrepareOutput:
     async def test_password_change_rebuilds_only_on_next_prepare(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra import output_password
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         photo = type("Photo", (), {"id": "123"})()
         first_service = JMService(
             JMOptionContext(cache_dir=str(tmp_path), pdf_password="first"),
@@ -310,6 +333,11 @@ class TestPrepareOutput:
     async def test_invalid_cached_file_is_regenerated(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra import output_password
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path), pdf_password="{id}"),
             logger=cast(Any, DummyLogger()),
@@ -336,6 +364,9 @@ class TestPrepareOutput:
     async def test_existing_valid_output_is_reused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path)),
             logger=cast(Any, DummyLogger()),
@@ -361,6 +392,9 @@ class TestPrepareOutput:
     async def test_missing_output_after_download_returns_none(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         logger = DummyLogger()
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path)),
@@ -382,6 +416,9 @@ class TestPrepareOutput:
     async def test_plaintext_output_is_rejected_when_password_is_required(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         logger = DummyLogger()
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path), pdf_password="{id}"),
@@ -405,6 +442,9 @@ class TestPrepareOutput:
     async def test_same_output_concurrency_downloads_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path)),
             logger=cast(Any, DummyLogger()),
@@ -433,6 +473,9 @@ class TestPrepareOutput:
     async def test_different_outputs_can_prepare_concurrently(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir=str(tmp_path)),
             logger=cast(Any, DummyLogger()),
@@ -466,6 +509,11 @@ class TestPrepareOutput:
         monkeypatch: pytest.MonkeyPatch,
         password_template: str | None,
     ):
+        from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+        from nonebot_plugin_jmdownloader.infra import output_password
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(
                 cache_dir=str(tmp_path),
@@ -496,6 +544,9 @@ class TestPrepareOutput:
 class TestWarmup:
     @pytest.mark.asyncio
     async def test_warmup_reports_failure(self, monkeypatch: pytest.MonkeyPatch):
+        from nonebot_plugin_jmdownloader.infra.jm_option import JMOptionContext
+        from nonebot_plugin_jmdownloader.infra.jm_service import JMService
+
         service = JMService(
             JMOptionContext(cache_dir="cache"),
             logger=cast(Any, logger := DummyLogger()),

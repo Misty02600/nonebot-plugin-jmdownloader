@@ -4,12 +4,18 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "LICENSE"
   pull_request:
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - ".github/workflows/**"
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ruff:
@@ -17,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v9.0.0
@@ -25,20 +33,22 @@ jobs:
           python-version: "3.11"
           version: "0.11.29"
 
-      - name: Install Dependencies
-        run: uv sync --no-dev --group test
+      - name: Install dependencies
+        run: uv sync --only-group lint
 
       - name: Ruff check
-        run: uv run ruff check --output-format=github .
+        run: uv run --no-sync ruff check --output-format=github .
 
       - name: Ruff format check
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
 
   basedpyright:
     name: BasedPyright
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v9.0.0
@@ -47,37 +57,27 @@ jobs:
           python-version: "3.11"
           version: "0.11.29"
 
-      - name: Install Dependencies
-        run: uv sync --no-dev --group test
+      - name: Install dependencies
+        run: uv sync --no-dev --group type --all-extras
 
       - name: Static typing check
-        run: uv run basedpyright
+        run: uv run --no-sync basedpyright
 
   test:
-    name: Coverage
-    # runs-on: ${{ matrix.os }}
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        # os: [ubuntu-latest, windows-latest, macos-latest]
-        # pydantic-version: ["v1", "v2"]
-
-    # Python 3.14 实验性支持，允许失败
-    continue-on-error: ${{ matrix.python-version == '3.14' }}
 
     env:
-      # OS: ${{ matrix.os }}
-      PYTHON: ${{ matrix.python-version }}
       UV_NO_SYNC: 1
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v9.0.0
@@ -86,25 +86,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           version: "0.11.29"
 
-      - name: Install Dependencies
+      - name: Install dependencies
         run: uv sync --no-dev --group test
 
-      # - name: Install Playwright browsers
-      #   run: uv run playwright install --with-deps chromium
-
-      - name: Run Pytest
-        run: uv run pytest --cov=src --cov-report xml --junitxml=./junit.xml
-
-      - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v6
-        with:
-          env_vars: PYTHON
-          use_oidc: true
-          report_type: test_results
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v6
-        with:
-          env_vars: PYTHON
-          use_oidc: true
+      - name: Run pytest
+        run: uv run --no-sync pytest
