@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-import sys
 import zipfile
 from pathlib import Path
-from typing import Any, cast
 
 import pikepdf
 import pytest
 import pyzipper
-
-from nonebot_plugin_jmdownloader.core.enums import OutputFormat
-
-output_password = cast(
-    Any, sys.modules["nonebot_plugin_jmdownloader.infra.output_password"]
-)
 
 
 @pytest.mark.parametrize(
@@ -31,6 +23,8 @@ output_password = cast(
     ],
 )
 def test_resolve_output_password(template, content_id, expected):
+    from nonebot_plugin_jmdownloader.infra import output_password
+
     assert output_password.resolve_output_password(template, content_id) == expected
 
 
@@ -60,6 +54,9 @@ def _write_zip(path: Path, password: str | None) -> None:
 
 @pytest.mark.parametrize("password", [None, "123", "含空格 password"])
 def test_validate_pdf_matches_expected_password(tmp_path: Path, password: str | None):
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+    from nonebot_plugin_jmdownloader.infra import output_password
+
     output = tmp_path / "test.pdf"
     _write_pdf(output, password)
 
@@ -77,6 +74,9 @@ def test_validate_pdf_matches_expected_password(tmp_path: Path, password: str | 
 
 @pytest.mark.parametrize("password", [None, "123", "含空格 password"])
 def test_validate_zip_matches_expected_password(tmp_path: Path, password: str | None):
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+    from nonebot_plugin_jmdownloader.infra import output_password
+
     output = tmp_path / "test.zip"
     _write_zip(output, password)
 
@@ -94,18 +94,26 @@ def test_validate_zip_matches_expected_password(tmp_path: Path, password: str | 
 
 @pytest.mark.parametrize(
     ("output_format", "suffix"),
-    [(OutputFormat.PDF, ".pdf"), (OutputFormat.ZIP, ".zip")],
+    [("pdf", ".pdf"), ("zip", ".zip")],
 )
 def test_validate_output_rejects_corrupt_file(
-    tmp_path: Path, output_format: OutputFormat, suffix: str
+    tmp_path: Path, output_format: str, suffix: str
 ):
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+    from nonebot_plugin_jmdownloader.infra import output_password
+
     output = tmp_path / f"corrupt{suffix}"
     output.write_bytes(b"not a valid output")
 
-    assert not output_password.validate_output_file(output, output_format, None)
+    assert not output_password.validate_output_file(
+        output, OutputFormat(output_format), None
+    )
 
 
 def test_validate_zip_rejects_empty_archive(tmp_path: Path):
+    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
+    from nonebot_plugin_jmdownloader.infra import output_password
+
     output = tmp_path / "empty.zip"
     with zipfile.ZipFile(output, "w"):
         pass

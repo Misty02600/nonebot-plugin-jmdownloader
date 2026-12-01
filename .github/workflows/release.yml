@@ -3,63 +3,131 @@ name: Release
 on:
   push:
     tags:
-      - v*
+      - "v*"
+
+permissions: {}
 
 jobs:
-  release:
-    name: Release
+  validate:
+    name: Validate release
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      id-token: write
-      contents: write
+      contents: read
+
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v9.0.0
         with:
-          enable-cache: true
+          enable-cache: false
           python-version: "3.11"
           version: "0.11.29"
 
-      - name: Get Version
-        id: version
+      - name: Verify release tag
         shell: bash
         run: |
-          echo "VERSION=$(uv version --short)" >> $GITHUB_OUTPUT
-          echo "TAG_VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-          echo "TAG_NAME=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          project_version="$(uv version --short)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          tag_object_type="$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")"
+          test "$project_version" = "$tag_version"
+          test "$tag_object_type" = "tag"
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/main"
 
-      - name: Check Version
-        if: steps.version.outputs.VERSION != steps.version.outputs.TAG_VERSION
-        run: exit 1
+      - name: Install validation dependencies
+        run: uv sync --all-groups --all-extras
 
-      - name: Generate Changelog
-        uses: orhun/git-cliff-action@v4
-        id: changelog
-        with:
-          config: cliff.toml
-          args: --latest --strip header
-        env:
-          GITHUB_REPO: ${{ github.repository }}
-
-      - name: Build
+      - name: Ruff
         run: |
-          uv build
-          uv publish
+          uv run --no-sync ruff check --output-format=github .
+          uv run --no-sync ruff format --check .
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+      - name: BasedPyright
+        run: uv run --no-sync basedpyright
+
+      - name: pytest
+        run: uv run --no-sync pytest
+
+      - name: Build distributions
+        run: uv build --no-sources
+
+      - name: Validate distribution artifacts
+        shell: bash
+        run: |
+          test -f dist/*.whl
+          test -f dist/*.tar.gz
+
+      - name: Generate release notes
+        shell: bash
+        run: uv run --no-sync git-cliff --latest --strip header > release-notes.md
+
+      - name: Stage reviewed release artifact
+        shell: bash
+        run: |
+          mkdir release-artifact
+          cp release-notes.md dist/*.whl dist/*.tar.gz release-artifact/
+
+      - name: Upload reviewed release artifact
+        uses: actions/upload-artifact@v7
         with:
-          # name: ${{ github.event.repository.name }} ${{ steps.version.outputs.TAG_NAME }}
-          name: ${{ steps.version.outputs.TAG_NAME }}
-          body: ${{ steps.changelog.outputs.content }}
-          files: |
-            dist/*.tar.gz
-            dist/*.whl
+          name: release-${{ github.sha }}
+          path: release-artifact/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: validate
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download reviewed release artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ github.sha }}
+          path: release-artifact/
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v9.0.0
+        with:
+          enable-cache: false
+          version: "0.11.29"
+
+      - name: Publish with PyPI Trusted Publishing
+        run: >-
+          uv publish --trusted-publishing always
+          release-artifact/*.tar.gz release-artifact/*.whl
+
+  github-release:
+    name: Create GitHub release
+    needs: [validate, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download reviewed release artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ github.sha }}
+          path: release-artifact/
+
+      - name: Create GitHub release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TITLE: ${{ github.event.repository.name }} ${{ github.ref_name }}
+        run: >-
+          gh release create "$RELEASE_TAG"
+          release-artifact/*.tar.gz release-artifact/*.whl
+          --title "$RELEASE_TITLE"
+          --notes-file release-artifact/release-notes.md
+          --verify-tag

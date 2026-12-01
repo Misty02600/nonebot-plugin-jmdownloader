@@ -1,0 +1,9 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v0.3.1
+_src_path: https://github.com/Misty02600/nonebot-plugin-template.git
+author_email: xiao02600@gmail.com
+author_name: Misty02600
+copyright_year: 2025
+module_name: nonebot_plugin_jmdownloader
+repo_name: nonebot-plugin-jmdownloader
+repo_owner: Misty02600

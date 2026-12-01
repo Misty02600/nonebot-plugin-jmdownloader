@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TypeVar
 
 import msgspec
 from boltons.fileutils import atomic_save
 
 from ..core.data_models import GroupConfig, RestrictionConfig, UserData
 from ..core.enums import GroupListMode
+
+_DataT = TypeVar("_DataT", bound=msgspec.Struct)
 
 
 class DataManager:
@@ -60,7 +63,7 @@ class DataManager:
 
     # region 序列化/反序列化
 
-    def _load(self, path: Path, cls: type):
+    def _load(self, path: Path, cls: type[_DataT]) -> _DataT:
         """加载数据文件"""
         if path.exists():
             return msgspec.json.decode(path.read_bytes(), type=cls)
