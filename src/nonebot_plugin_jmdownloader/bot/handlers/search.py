@@ -9,17 +9,15 @@ from nonebot import logger, on_command
 from nonebot.adapters.onebot.v11 import (
     ActionFailed,
     Bot,
-    Message,
     MessageEvent,
     MessageSegment,
 )
 from nonebot.matcher import Matcher
 
-from ...infra import blur_image_async
-from .. import DataManagerDep, JmServiceDep, SessionsDep
-from ..dependencies import ArgText, RandomNickname
-from ..nonebot_utils import send_forward_msg
+from ..runtime import get_jm_client, get_sessions, get_storage
 from .common import group_enabled_check, private_enabled_check
+from .depends import ArgText
+from .messages import blocked_search_result, photo_result_node, send_forward_msg
 
 # region 辅助函数
 
@@ -27,17 +25,17 @@ from .common import group_enabled_check, private_enabled_check
 async def build_search_result_messages(
     bot: Bot,
     photo_ids: list[str],
-    dm: DataManagerDep,
-    jm: JmServiceDep,
     blocked_message: str,
 ) -> list[MessageSegment]:
     """构建搜索结果消息列表"""
+    client = get_jm_client()
+    restrictions = get_storage().restriction
     photos = await asyncio.gather(
-        *(jm.get_photo(photo_id) for photo_id in photo_ids),
+        *(client.get_photo(photo_id) for photo_id in photo_ids),
         return_exceptions=True,
     )
     avatars = await asyncio.gather(
-        *(jm.download_avatar(photo_id) for photo_id in photo_ids),
+        *(client.download_avatar(photo_id) for photo_id in photo_ids),
         return_exceptions=True,
     )
 
@@ -47,20 +45,16 @@ async def build_search_result_messages(
         if photo is None or isinstance(photo, BaseException):
             continue
 
-        if not dm.restriction.restricted_tags.isdisjoint(photo.tags):
+        if restrictions.find_restricted_tag(photo.tags) is not None:
             message_node = MessageSegment.node_custom(
                 int(bot.self_id), "jm搜索结果", blocked_message
             )
         else:
-            node_content = Message()
-            node_content += jm.format_photo_info(photo)
-
-            if not isinstance(avatar, BaseException):
-                avatar = await blur_image_async(avatar)
-                node_content += MessageSegment.image(avatar)
-
-            message_node = MessageSegment.node_custom(
-                int(bot.self_id), "jm搜索结果", node_content
+            message_node = await photo_result_node(
+                bot.self_id,
+                "jm搜索结果",
+                photo,
+                None if isinstance(avatar, BaseException) else avatar,
             )
         messages.append(message_node)
 
@@ -77,12 +71,10 @@ async def search_handler(
     event: MessageEvent,
     matcher: Matcher,
     query: ArgText,
-    dm: DataManagerDep,
-    jm: JmServiceDep,
-    sessions: SessionsDep,
-    nickname: RandomNickname,
 ):
     """处理搜索请求（群聊和私聊都触发）"""
+    client = get_jm_client()
+    sessions = get_sessions()
     if not query:
         await matcher.finish("请输入要搜索的内容")
 
@@ -90,7 +82,7 @@ async def search_handler(
 
     try:
         try:
-            page = await jm.search(query)
+            page = await client.search(query)
         except Exception:
             logger.warning(f"搜索失败: query={query}", exc_info=True)
             await matcher.finish("搜索失败", reply_message=True)
@@ -106,9 +98,9 @@ async def search_handler(
             await matcher.finish("未搜索到本子", reply_message=True)
 
         current_results = session.get_current_page()
-        blocked_message = f"{nickname}吃掉了一个不豪吃的本子"
+        blocked_message = blocked_search_result()
         messages = await build_search_result_messages(
-            bot, current_results, dm, jm, blocked_message
+            bot, current_results, blocked_message
         )
 
         try:
@@ -137,12 +129,10 @@ async def next_page_handler(
     bot: Bot,
     event: MessageEvent,
     matcher: Matcher,
-    dm: DataManagerDep,
-    jm: JmServiceDep,
-    sessions: SessionsDep,
-    nickname: RandomNickname,
 ):
     """处理下一页请求（群聊和私聊都触发）"""
+    client = get_jm_client()
+    sessions = get_sessions()
     user_id = event.user_id
     session = sessions.get(user_id)
     if not session:
@@ -153,7 +143,9 @@ async def next_page_handler(
     try:
         if session.needs_fetch_more():
             try:
-                next_page = await jm.search(session.query, page=session.api_page + 1)
+                next_page = await client.search(
+                    session.query, page=session.api_page + 1
+                )
                 new_ids = list(next_page.iter_id())
                 if not session.append_results(new_ids) and new_ids:
                     logger.warning(
@@ -173,9 +165,9 @@ async def next_page_handler(
             sessions.remove(user_id)
             await matcher.finish("已显示所有搜索结果", reply_message=True)
 
-        blocked_message = f"{nickname}吃掉了一个不豪吃的本子"
+        blocked_message = blocked_search_result()
         messages = await build_search_result_messages(
-            bot, current_results, dm, jm, blocked_message
+            bot, current_results, blocked_message
         )
 
         try:

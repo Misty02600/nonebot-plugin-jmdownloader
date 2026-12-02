@@ -8,7 +8,7 @@ from pathlib import Path
 import pikepdf
 import pyzipper
 
-from ..core.enums import OutputFormat
+from ..models import OutputFormat
 
 
 def resolve_output_password(template: str | None, content_id: str | int) -> str | None:

@@ -11,7 +11,6 @@ from . import (
     download,
     group_control,
     query,
-    scheduled,
     search,
 )
 
@@ -21,6 +20,5 @@ __all__ = [
     "download",
     "group_control",
     "query",
-    "scheduled",
     "search",
 ]

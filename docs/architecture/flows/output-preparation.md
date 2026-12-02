@@ -4,15 +4,16 @@
 
 `prepare_photo_file()` 和 `prepare_album_file()` 只返回真实存在、加密状态符合当前配置且能用当前密码打开的 PDF 或 ZIP。配置改变时不扫描历史缓存，而是在目标文件下一次准备发送时验证并按需重建。
 
-入口位于 [`JMService`](../../../src/nonebot_plugin_jmdownloader/infra/jm_service.py)，缓存编排位于 [`OutputCache`](../../../src/nonebot_plugin_jmdownloader/infra/output_cache.py)，密码解析和格式验证位于 [`output_password.py`](../../../src/nonebot_plugin_jmdownloader/infra/output_password.py)。
+入口位于 [`DownloadService`](../../../src/nonebot_plugin_jmdownloader/services/download.py)，缓存编排位于 [`OutputCache`](../../../src/nonebot_plugin_jmdownloader/infra/output_cache.py)，密码解析和格式验证位于 [`output_password.py`](../../../src/nonebot_plugin_jmdownloader/infra/output_password.py)。
 
 ## 参与者
 
 | 参与者 | 职责 |
 |---|---|
 | 下载 handler | 取得缓存共享租约，调用准备方法，并在租约释放前上传返回路径 |
-| `JMService` | 计算目标路径、解析请求密码、构造请求 downloader，并执行可选 PDF 后处理 |
+| `DownloadService` | 计算目标路径、解析请求密码、协调缓存与可选的 PDF 后处理 |
 | `OutputCache` | 串行化同路径准备，决定复用或重建，并清理无效输出 |
+| `JmClient` | 为本次请求构造 SDK downloader 并执行下载 |
 | jmcomic 输出插件 | 收集图片并生成 PDF/ZIP；存在 `encrypt.password` 时执行加密 |
 | `output_password.py` | 字面替换 `{id}`，并实际打开输出验证密码与加密状态 |
 | `pdf_utils.py` | 可选地从已验证 PDF 生成内容等价但 MD5 不同的副本 |
@@ -22,7 +23,7 @@
 ```text
 handler 取得缓存共享租约
   │
-  ├─ JMService 计算输出路径并解析当前密码
+  ├─ DownloadService 计算输出路径并解析当前密码
   ├─ OutputCache 获取最终输出路径锁
   │    ├─ 用当前密码实际验证现有输出
   │    │    └─ 成功：直接复用
@@ -54,7 +55,7 @@ handler 取得缓存共享租约
 
 ## 请求 option 与共享状态
 
-`JMService` 构造稳定的 photo/album 基础 option，基础 option 不携带请求密码。每次下载：
+`JmClient` 构造稳定的 photo/album 基础 option，基础 option 不携带请求密码。每次下载：
 
 1. 对对应基础 option 调用 `copy_option()`；
 2. 显式深拷贝 `base_option.plugins.src_dict`；
@@ -91,8 +92,6 @@ OneBot 上传和下载额度仍属于 handler 层，JM 服务不依赖消息协�
 
 ## 维护与测试入口
 
-- 模板或格式验证：[`test_output_password.py`](../../../tests/units/test_output_password.py)；
-- option 复制、缓存失效、并发或 MD5：[`test_jm_option.py`](../../../tests/units/test_jm_option.py) 与 [`test_jm_service.py`](../../../tests/units/test_jm_service.py)；
-- 缓存读写锁：[`test_output_cache.py`](../../../tests/units/test_output_cache.py)；
-- 上传租约边界：[`test_cache_leases.py`](../../../tests/test_cache_leases.py)；
-- 配置默认值和空字符串：[`test_config.py`](../../../tests/units/test_config.py)。
+- 章节、密码模板、请求配置和 PDF 副本。[test_download.py](../../../tests/test_download.py)
+- 文件校验、缓存失效和并发互斥。[test_output_cache.py](../../../tests/test_output_cache.py)
+- 群聊、私聊上传和租约范围。[test_handlers.py](../../../tests/test_handlers.py)

@@ -16,8 +16,8 @@ from nonebot.matcher import Matcher
 from nonebot.params import ArgPlainText
 from nonebot.permission import SUPERUSER
 
-from .. import DataManagerDep
-from ..dependencies import ArgText
+from ..runtime import get_storage
+from .depends import ArgText
 
 # region 事件处理函数
 
@@ -27,13 +27,13 @@ async def set_folder_handler(
     event: GroupMessageEvent,
     matcher: Matcher,
     folder_name: ArgText,
-    dm: DataManagerDep,
 ):
     """设置本子储存文件夹"""
+    storage = get_storage()
     if not folder_name:
         await matcher.finish("请输入要设置的文件夹名称")
 
-    group_config = dm.get_group(event.group_id)
+    group_config = storage.get_group(event.group_id)
     group_id = event.group_id
     found_folder_id = None
 
@@ -48,7 +48,7 @@ async def set_folder_handler(
 
     if found_folder_id:
         group_config.folder_id = found_folder_id
-        dm.save_group(group_id)
+        storage.save_group(group_id)
         await matcher.finish("已设置本子储存文件夹")
     else:
         try:
@@ -61,62 +61,59 @@ async def set_folder_handler(
 
             folder_id = create_result["groupItem"]["folderInfo"]["folderId"]
             group_config.folder_id = folder_id
-            dm.save_group(group_id)
+            storage.save_group(group_id)
             await matcher.finish("已设置本子储存文件夹")
         except ActionFailed:
             logger.warning("创建文件夹失败")
             await matcher.finish("未找到该文件夹,主动创建文件夹失败")
 
 
-async def enable_groups_handler(
-    event: MessageEvent, matcher: Matcher, text: ArgText, dm: DataManagerDep
-):
+async def enable_groups_handler(event: MessageEvent, matcher: Matcher, text: ArgText):
     """启用指定群号，可用空格隔开多个群"""
+    storage = get_storage()
     group_ids = [g for g in text.split() if g.isdigit()]
     if not group_ids:
         await matcher.finish("请输入有效的群号。可以用空格隔开多个群")
 
     for group_id_str in group_ids:
-        dm.get_group(group_id_str).enabled = True
-        dm.save_group(group_id_str)
+        storage.get_group(group_id_str).enabled = True
+        storage.save_group(group_id_str)
 
     await matcher.finish("以下群已启用jm插件功能：\n" + " ".join(group_ids))
 
 
-async def disable_groups_handler(
-    event: MessageEvent, matcher: Matcher, text: ArgText, dm: DataManagerDep
-):
+async def disable_groups_handler(event: MessageEvent, matcher: Matcher, text: ArgText):
     """禁用指定群号，可用空格隔开多个群"""
+    storage = get_storage()
     group_ids = [g for g in text.split() if g.isdigit()]
     if not group_ids:
         await matcher.finish("请输入有效的群号。可以用空格隔开多个群")
 
     for group_id_str in group_ids:
-        dm.get_group(group_id_str).enabled = False
-        dm.save_group(group_id_str)
+        storage.get_group(group_id_str).enabled = False
+        storage.save_group(group_id_str)
 
     await matcher.finish("以下群已禁用jm插件功能：\n" + " ".join(group_ids))
 
 
-async def enable_here_handler(
-    event: GroupMessageEvent, matcher: Matcher, dm: DataManagerDep
-):
+async def enable_here_handler(event: GroupMessageEvent, matcher: Matcher):
     """启用当前群"""
-    group = dm.get_group(event.group_id)
+    storage = get_storage()
+    group = storage.get_group(event.group_id)
     group.enabled = True
-    dm.save_group(event.group_id)
+    storage.save_group(event.group_id)
     await matcher.finish("已启用本群jm功能！")
 
 
 async def disable_here_handler(
     event: GroupMessageEvent,
-    dm: DataManagerDep,
     confirm: str = ArgPlainText(),
 ):
-    group = dm.get_group(event.group_id)
+    storage = get_storage()
+    group = storage.get_group(event.group_id)
     if confirm == "确认":
         group.enabled = False
-        dm.save_group(event.group_id)
+        storage.save_group(event.group_id)
         await jm_disable_here.finish("已禁用本群jm功能！")
 
 

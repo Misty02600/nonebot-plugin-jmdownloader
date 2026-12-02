@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from cachetools import TTLCache
 
-from ..core.search_session import SearchSession
+from ..models import SearchSession
 
 
 class SessionCache:

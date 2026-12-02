@@ -1,7 +1,7 @@
 """数据迁移模块
 
 处理旧版本数据格式的迁移。
-插件启动时调用 run_migration() 检测并执行迁移。
+JmStorage 加载数据前检测并执行迁移。
 """
 
 from __future__ import annotations
@@ -9,35 +9,12 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import msgspec
 from boltons.fileutils import atomic_save
+from loguru import logger
 
-if TYPE_CHECKING:
-    from loguru import Logger
-
-
-def run_migration() -> None:
-    """插件启动时运行迁移检测
-
-    自动获取数据目录和 logger，检测并迁移旧数据。
-    """
-    from nonebot import logger, require
-
-    require("nonebot_plugin_localstore")
-    from nonebot_plugin_localstore import get_plugin_data_dir
-
-    data_dir = get_plugin_data_dir()
-    groups_dir = data_dir / "groups"
-    restriction_path = data_dir / "restriction.json"
-    user_path = data_dir / "user.json"
-
-    # 确保目录存在
-    data_dir.mkdir(parents=True, exist_ok=True)
-    groups_dir.mkdir(parents=True, exist_ok=True)
-
-    migrate_legacy_data(data_dir, groups_dir, restriction_path, user_path, logger)
+from ..models import GroupConfig, RestrictionConfig, UserData
 
 
 def migrate_legacy_data(
@@ -45,7 +22,6 @@ def migrate_legacy_data(
     groups_dir: Path,
     restriction_path: Path,
     user_path: Path,
-    logger: Logger,
 ) -> None:
     """检测并迁移旧格式数据
 
@@ -53,9 +29,6 @@ def migrate_legacy_data(
     - jmcomic_data.json（最旧）
     - config.json / group.json（过渡版本）
     """
-    # 导入数据模型（避免循环导入）
-    from .core.data_models import GroupConfig, RestrictionConfig, UserData
-
     # 检查是否已迁移
     if restriction_path.exists() or any(groups_dir.glob("*.json")):
         return
@@ -68,10 +41,6 @@ def migrate_legacy_data(
             groups_dir,
             restriction_path,
             user_path,
-            logger,
-            RestrictionConfig,
-            GroupConfig,
-            UserData,
         )
         return
 
@@ -81,9 +50,6 @@ def migrate_legacy_data(
             old_group_path,
             groups_dir,
             restriction_path,
-            logger,
-            RestrictionConfig,
-            GroupConfig,
         )
         return
 
@@ -93,9 +59,6 @@ def migrate_legacy_data(
             old_config_path,
             groups_dir,
             restriction_path,
-            logger,
-            RestrictionConfig,
-            GroupConfig,
         )
 
 
@@ -104,10 +67,6 @@ def _migrate_from_legacy_format(
     groups_dir: Path,
     restriction_path: Path,
     user_path: Path,
-    logger: Logger,
-    RestrictionConfig: type,
-    GroupConfig: type,
-    UserData: type,
 ) -> None:
     """从最旧格式 jmcomic_data.json 迁移"""
     backup_path = legacy_path.with_suffix(".json.bak")
@@ -182,9 +141,6 @@ def _migrate_from_group_json(
     old_path: Path,
     groups_dir: Path,
     restriction_path: Path,
-    logger: Logger,
-    RestrictionConfig: type,
-    GroupConfig: type,
 ) -> None:
     """从上一版本 group.json / config.json 迁移"""
     logger.info("检测到上一版本数据文件，开始迁移...")

@@ -4,7 +4,7 @@
 
 在单个 Bot 进程内，定时清理不会删除正在下载、验证或上传的文件。该流程只协调可丢弃的插件缓存，不涉及 `data_dir` 中的业务数据。
 
-正式取舍见 [ADR-0002](../../adr/0002-coordinate-cache-with-runtime-locks.md)，核心实现位于 [`OutputCache`](../../../src/nonebot_plugin_jmdownloader/infra/output_cache.py)，对 handler 的入口由 [`JMService`](../../../src/nonebot_plugin_jmdownloader/infra/jm_service.py) 暴露。
+正式取舍见 [ADR-0002](../../adr/0002-coordinate-cache-with-runtime-locks.md)，核心实现位于 [`OutputCache`](../../../src/nonebot_plugin_jmdownloader/infra/output_cache.py)。下载命令和定时任务经 [`get_output_cache()`](../../../src/nonebot_plugin_jmdownloader/bot/runtime.py) 共用同一个缓存。
 
 ## 参与者和锁层次
 
@@ -37,7 +37,7 @@ handler 请求缓存读锁
 
 ## 定时清理
 
-每天 03:00，scheduled handler 调用共享 `JMService.clear_cache()`：
+每天 03:00，`bot/tasks.py` 中的任务调用 `OutputCache.clear()`。
 
 1. 请求缓存写锁；
 2. 等待已有下载和上传释放读锁；
@@ -61,7 +61,7 @@ handler 请求缓存读锁
 ## 范围与维护提示
 
 - 所有锁都是进程内锁；多个 Bot 进程共享同一缓存目录不受保护，当前明确不支持这种部署。
-- 新增任何“准备文件后由外部消费者读取”的入口，都必须像现有 handler 一样持有 `cache_usage()` 到消费完成。
-- 不要在定时 handler 中绕过 `JMService.clear_cache()` 直接删除缓存目录。
+- 新增任何“准备文件后由外部消费者读取”的入口，都必须像现有 handler 一样持有 `OutputCache.usage()` 到消费完成。
+- 不要在定时 handler 中绕过 `OutputCache.clear()` 直接删除缓存目录。
 - 最终输出路径锁不协调不同输出共享的 `Bd_Pid` 图片目录；ZIP 必须保持 `delete_original_file: false`，由定时清理统一回收图片。
-- 覆盖测试位于 [`test_cache_leases.py`](../../../tests/test_cache_leases.py)、[`test_output_cache.py`](../../../tests/units/test_output_cache.py) 和 [`test_jm_service.py`](../../../tests/units/test_jm_service.py)。
+- 覆盖测试位于 [`test_handlers.py`](../../../tests/test_handlers.py)、[`test_output_cache.py`](../../../tests/test_output_cache.py) 和 [`test_tasks.py`](../../../tests/test_tasks.py)。

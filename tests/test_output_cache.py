@@ -1,92 +1,173 @@
-"""输出缓存生命周期测试。"""
-
-from __future__ import annotations
+"""文件缓存的验证、重建和并发租约。"""
 
 import asyncio
+import shutil
 import threading
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-if TYPE_CHECKING:
+from .fake import write_pdf, write_zip
+
+
+@pytest.fixture
+def cache(tmp_path):
     from nonebot_plugin_jmdownloader.infra.output_cache import OutputCache
+    from nonebot_plugin_jmdownloader.models import OutputFormat
+
+    return OutputCache(tmp_path, OutputFormat.ZIP)
 
 
-class DummyLogger:
-    def error(self, _message: str):
-        pass
-
-    def exception(self, _message: str):
-        pass
-
-
-def _create_cache(cache_dir: Path) -> OutputCache:
-    from nonebot_plugin_jmdownloader.core.enums import OutputFormat
-    from nonebot_plugin_jmdownloader.infra.output_cache import OutputCache
-
-    return OutputCache(
-        cache_dir,
-        OutputFormat.PDF,
-        logger=cast(Any, DummyLogger()),
-    )
-
-
-@pytest.mark.asyncio
-async def test_clear_removes_contents_and_recreates_directory(tmp_path: Path):
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir()
-    (cache_dir / "output.pdf").write_bytes(b"cached")
-    cache = _create_cache(cache_dir)
-
-    await cache.clear()
-
-    assert cache_dir.is_dir()
-    assert list(cache_dir.iterdir()) == []
-
-
-@pytest.mark.asyncio
-async def test_clear_waits_for_reader_and_blocks_another_reader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("expected_password", [None, "含空格 password"])
+@pytest.mark.parametrize("format_name", ["pdf", "zip"])
+def test_file_validation_checks_encryption_and_corruption(
+    tmp_path, format_name, expected_password
 ):
-    cache = _create_cache(tmp_path)
-    first_reader_entered = asyncio.Event()
-    release_first_reader = asyncio.Event()
-    cleanup_entered = asyncio.Event()
-    release_cleanup = threading.Event()
-    second_reader_entered = asyncio.Event()
+    from nonebot_plugin_jmdownloader.infra.output_password import validate_output_file
+    from nonebot_plugin_jmdownloader.models import OutputFormat
+
+    output_format = OutputFormat(format_name)
+    output = tmp_path / f"test.{format_name}"
+    writer = write_pdf if format_name == "pdf" else write_zip
+    writer(output, expected_password)
+
+    assert validate_output_file(output, output_format, expected_password)
+    assert not validate_output_file(output, output_format, "wrong")
+    if expected_password is not None:
+        assert not validate_output_file(output, output_format, None)
+
+    output.write_bytes(b"invalid")
+    assert not validate_output_file(output, output_format, expected_password)
+
+
+async def test_current_output_is_reused_then_rebuilt_for_new_password(cache):
+    from nonebot_plugin_jmdownloader.infra.output_password import validate_output_file
+    from nonebot_plugin_jmdownloader.models import OutputFormat
+
+    target = cache.output_dir / "41.zip"
+    write_zip(target, "old")
+    old = target.read_bytes()
+
+    async def download():
+        write_zip(target, "new")
+
+    async with cache.usage():
+        assert await cache.prepare(target, "41", "old", download)
+        assert target.read_bytes() == old
+        assert await cache.prepare(target, "41", "new", download)
+        assert validate_output_file(target, OutputFormat.ZIP, "new")
+        assert not validate_output_file(target, OutputFormat.ZIP, "old")
+
+
+@pytest.mark.parametrize("bad_output", ["missing", "plaintext", "exception"])
+async def test_failed_generation_leaves_no_output_and_can_retry(cache, bad_output):
+    target = cache.output_dir / "41.zip"
+
+    async def invalid_download():
+        if bad_output != "missing":
+            write_zip(target)
+        if bad_output == "exception":
+            raise OSError("downloader crashed")
+
+    async def valid_download():
+        write_zip(target, "secret")
+
+    async with cache.usage():
+        assert not await cache.prepare(target, "41", "secret", invalid_download)
+        assert not target.exists()
+        assert await cache.prepare(target, "41", "secret", valid_download)
+
+
+async def test_same_path_generation_is_shared_and_different_paths_make_progress(cache):
+    first_path = cache.output_dir / "41.zip"
+    other_path = cache.output_dir / "42.zip"
+    first_started = asyncio.Event()
+    second_request = asyncio.Event()
+    release_first = asyncio.Event()
+    generated = []
+
+    async def download_first():
+        generated.append(first_path)
+        first_started.set()
+        await release_first.wait()
+        write_zip(first_path)
+
+    async def download_other():
+        generated.append(other_path)
+        write_zip(other_path)
+
+    async def prepare_first():
+        async with cache.usage():
+            second_request.set()
+            return await cache.prepare(first_path, "41", None, download_first)
+
+    async def prepare_other():
+        async with cache.usage():
+            return await cache.prepare(other_path, "42", None, download_other)
+
+    readers = [asyncio.create_task(prepare_first())]
+    try:
+        await asyncio.wait_for(first_started.wait(), timeout=3)
+        second_request.clear()
+        readers.append(asyncio.create_task(prepare_first()))
+        await asyncio.wait_for(second_request.wait(), timeout=3)
+        assert await asyncio.wait_for(prepare_other(), timeout=3)
+    finally:
+        release_first.set()
+        assert await asyncio.wait_for(asyncio.gather(*readers), timeout=3) == [
+            True
+        ] * len(readers)
+
+    assert generated == [first_path, other_path]
+    assert first_path.is_file()
+    assert other_path.is_file()
+
+
+async def test_clear_waits_for_old_lease_and_blocks_new_lease(cache, monkeypatch):
+    path = cache.output_dir / "leased.zip"
+    write_zip(path)
+    deleting = asyncio.Event()
+    deletion_allowed = threading.Event()
+    reader_attempted = asyncio.Event()
+    reader_entered = asyncio.Event()
+    clear_attempted = asyncio.Event()
     loop = asyncio.get_running_loop()
+    real_remove_tree = shutil.rmtree
 
-    def blocking_clear() -> None:
-        loop.call_soon_threadsafe(cleanup_entered.set)
-        release_cleanup.wait(timeout=2)
+    def blocked_remove_tree(directory):
+        loop.call_soon_threadsafe(deleting.set)
+        if not deletion_allowed.wait(timeout=5):
+            raise TimeoutError("test did not release cleanup")
+        real_remove_tree(directory)
 
-    monkeypatch.setattr(cache, "_clear_sync", blocking_clear)
+    monkeypatch.setattr(shutil, "rmtree", blocked_remove_tree)
 
-    async def hold_first_reader() -> None:
+    async def clear():
+        clear_attempted.set()
+        await cache.clear()
+
+    async def new_reader():
+        reader_attempted.set()
         async with cache.usage():
-            first_reader_entered.set()
-            await release_first_reader.wait()
+            reader_entered.set()
+            assert not path.exists()
 
-    async def enter_second_reader() -> None:
+    tasks = []
+    try:
         async with cache.usage():
-            second_reader_entered.set()
+            tasks.append(asyncio.create_task(clear()))
+            await asyncio.wait_for(clear_attempted.wait(), timeout=3)
+            assert not deleting.is_set()
+            assert path.is_file()
 
-    first_reader = asyncio.create_task(hold_first_reader())
-    await first_reader_entered.wait()
-    cleanup = asyncio.create_task(cache.clear())
-    await asyncio.sleep(0)
+        await asyncio.wait_for(deleting.wait(), timeout=3)
+        tasks.append(asyncio.create_task(new_reader()))
+        await asyncio.wait_for(reader_attempted.wait(), timeout=3)
+        assert not reader_entered.is_set()
+        assert path.is_file()
+    finally:
+        deletion_allowed.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=3)
 
-    assert not cleanup_entered.is_set()
-
-    release_first_reader.set()
-    await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
-    second_reader = asyncio.create_task(enter_second_reader())
-    await asyncio.sleep(0)
-
-    assert not second_reader_entered.is_set()
-
-    release_cleanup.set()
-    await asyncio.gather(first_reader, cleanup, second_reader)
-
-    assert second_reader_entered.is_set()
+    assert reader_entered.is_set()
+    assert cache.output_dir.is_dir()
+    assert list(cache.output_dir.iterdir()) == []

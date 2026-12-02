@@ -1,4 +1,4 @@
-"""数据持久化管理器"""
+"""群配置、内容限制和用户额度的 JSON 存储。"""
 
 from __future__ import annotations
 
@@ -8,21 +8,14 @@ from typing import TypeVar
 import msgspec
 from boltons.fileutils import atomic_save
 
-from ..core.data_models import GroupConfig, RestrictionConfig, UserData
-from ..core.enums import GroupListMode
+from ..models import GroupConfig, GroupListMode, RestrictionConfig, UserData
+from .migration import migrate_legacy_data
 
-_DataT = TypeVar("_DataT", bound=msgspec.Struct)
+StoredModel = TypeVar("StoredModel", bound=msgspec.Struct)
 
 
-class DataManager:
-    """插件数据管理器
-
-    职责：
-    - 管理数据文件路径
-    - 序列化/反序列化
-    - 群配置懒加载 + 缓存
-
-    """
+class JmStorage:
+    """加载全局限制和用户额度，按群号缓存配置并原子写入 JSON。"""
 
     def __init__(
         self,
@@ -30,53 +23,43 @@ class DataManager:
         default_user_limit: int,
         group_mode: GroupListMode,
     ):
-        """初始化数据管理器
+        """迁移旧数据后加载限制和额度。
 
         Args:
             data_dir: 数据目录路径
             default_user_limit: 默认用户下载次数
             group_mode: 群列表模式（WHITELIST / BLACKLIST）
         """
-        self._data_dir: Path = data_dir
         self._groups_dir: Path = data_dir / "groups"
         self._restriction_path: Path = data_dir / "restriction.json"
         self._user_path: Path = data_dir / "user.json"
         self.default_user_limit: int = default_user_limit
         self.group_mode: GroupListMode = group_mode
 
-        # 确保目录存在
-        data_dir.mkdir(exist_ok=True)
-        self._groups_dir.mkdir(exist_ok=True)
+        self._groups_dir.mkdir(parents=True, exist_ok=True)
+        migrate_legacy_data(
+            data_dir, self._groups_dir, self._restriction_path, self._user_path
+        )
 
-        # 群配置缓存
         self._groups_cache: dict[str, GroupConfig] = {}
-
-        # 加载数据
         self.restriction: RestrictionConfig = self._load(
             self._restriction_path, RestrictionConfig
         )
         self.users: UserData = self._load(self._user_path, UserData)
 
-        # 确保默认值
         if self.restriction.ensure_defaults():
             self.save_restriction()
 
-    # region 序列化/反序列化
-
-    def _load(self, path: Path, cls: type[_DataT]) -> _DataT:
+    def _load(self, path: Path, cls: type[StoredModel]) -> StoredModel:
         """加载数据文件"""
         if path.exists():
             return msgspec.json.decode(path.read_bytes(), type=cls)
         return cls()
 
-    def _save(self, path: Path, data) -> None:
+    def _save(self, path: Path, data: msgspec.Struct) -> None:
         """原子保存数据文件"""
         with atomic_save(str(path), text_mode=False) as f:
             f.write(msgspec.json.encode(data))  # pyright: ignore[reportOptionalMemberAccess]
-
-    # endregion
-
-    # region 群配置（懒加载）
 
     def get_group(self, group_id: str | int) -> GroupConfig:
         """获取群配置（懒加载）"""
@@ -93,10 +76,6 @@ class DataManager:
         path = self._groups_dir / f"{group_id}.json"
         self._save(path, config)
 
-    # endregion
-
-    # region 保存方法
-
     def save_restriction(self) -> None:
         """保存限制配置"""
         self._save(self._restriction_path, self.restriction)
@@ -105,4 +84,8 @@ class DataManager:
         """保存用户数据"""
         self._save(self._user_path, self.users)
 
-    # endregion
+    def reset_user_limits(self) -> int:
+        """将已记录用户恢复为默认额度，写盘后返回处理人数。"""
+        count = self.users.reset_all(self.default_user_limit)
+        self.save_users()
+        return count

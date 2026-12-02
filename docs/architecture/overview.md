@@ -8,32 +8,32 @@
 
 ## 组件与职责
 
-| 区域 | 主要职责 | 不应承担 |
+| 组件 | 主要职责 | 主要边界 |
 |---|---|---|
-| [`__init__.py`](../../src/nonebot_plugin_jmdownloader/__init__.py) | 插件元数据、启动迁移、导入 handler 完成命令注册 | 业务流程和文件处理 |
+| [插件入口](../../src/nonebot_plugin_jmdownloader/__init__.py) | 声明元数据和依赖，加载 `bot/` 完成注册 | NoneBot 插件加载 |
 | [`config.py`](../../src/nonebot_plugin_jmdownloader/config.py) | Pydantic 配置模型、默认值、兼容字段与输入规范化 | 访问网络或写运行时状态 |
-| [`bot/dependencies.py`](../../src/nonebot_plugin_jmdownloader/bot/dependencies.py) | 读取插件配置，组装共享服务，定义 NoneBot 依赖，后台预热 JM client | 下载格式细节 |
+| [运行时资源](../../src/nonebot_plugin_jmdownloader/bot/runtime.py) | 将静态配置原值和 localstore 基础路径交给各组件，用同步 getter 复用资源 | 进程级资源 |
+| [事件参数](../../src/nonebot_plugin_jmdownloader/bot/handlers/depends.py) | 提取当前命令参数，查找本子或本子集并调用章节解析 | 单次事件 |
+| [启动与调度](../../src/nonebot_plugin_jmdownloader/bot/startup.py) | 后台预热 JM 客户端，[定时任务](../../src/nonebot_plugin_jmdownloader/bot/tasks.py) 重置额度和清理缓存 | NoneBot 和 APScheduler 生命周期 |
+| [OneBot 消息](../../src/nonebot_plugin_jmdownloader/bot/handlers/messages.py) | 组装命令的进度、详情和转发节点，按会话投递合并转发 | OneBot V11 |
 | [`bot/handlers/`](../../src/nonebot_plugin_jmdownloader/bot/handlers/) | 命令链、权限和限制检查、面向用户的消息、OneBot 上传 | 直接操作 JM 插件配置或持久化格式 |
-| [`core/`](../../src/nonebot_plugin_jmdownloader/core/) | 枚举、群/用户/限制模型、搜索会话翻页规则 | NoneBot、网络和文件 I/O |
-| [`infra/data_manager.py`](../../src/nonebot_plugin_jmdownloader/infra/data_manager.py) | msgspec JSON 读写、原子保存、群配置懒加载 | 命令权限判断 |
-| [`infra/search_session.py`](../../src/nonebot_plugin_jmdownloader/infra/search_session.py) | 带 TTL 的用户搜索会话缓存 | 持久化历史搜索 |
-| [`infra/jm_service.py`](../../src/nonebot_plugin_jmdownloader/infra/jm_service.py) | JM client、搜索/详情/封面，以及输出准备的异步门面 | OneBot 消息与额度扣减 |
+| [共享模型](../../src/nonebot_plugin_jmdownloader/models.py) | 枚举、群配置、额度、内容限制和搜索会话状态 | 普通 Python 数据和规则 |
+| [JSON 存储](../../src/nonebot_plugin_jmdownloader/infra/storage.py) | msgspec JSON 读写、原子保存、群配置懒加载 | 命令权限判断 |
+| [搜索会话](../../src/nonebot_plugin_jmdownloader/services/search.py) | 带 TTL 的用户搜索会话缓存 | 持久化历史搜索 |
+| [下载服务](../../src/nonebot_plugin_jmdownloader/services/download.py) | 判断页数上限、解析章节选择，按输出格式选用密码模板并协调产物准备 | 下载规则与输出准备 |
+| [JM 客户端](../../src/nonebot_plugin_jmdownloader/infra/jm_client.py) | 封装 JMComic SDK，获取搜索结果、详情、封面和下载产物 | SDK 与 HTTP |
 | [`infra/jm_option.py`](../../src/nonebot_plugin_jmdownloader/infra/jm_option.py) | 基础 jmcomic option 和请求级密码插件配置 | 缓存生命周期 |
 | [`infra/output_cache.py`](../../src/nonebot_plugin_jmdownloader/infra/output_cache.py) | 缓存读写锁、同路径准备锁、复用、重建和清理 | 消息协议和用户策略 |
 | [`infra/output_password.py`](../../src/nonebot_plugin_jmdownloader/infra/output_password.py) | 密码模板解析与实际 PDF/ZIP 状态验证 | 下载编排或用户秘密管理 |
 | [`infra/image_utils.py`](../../src/nonebot_plugin_jmdownloader/infra/image_utils.py)、[`pdf_utils.py`](../../src/nonebot_plugin_jmdownloader/infra/pdf_utils.py) | 搜索封面模糊与 PDF 唯一 MD5 副本 | 业务授权和缓存决策 |
-| [`migration.py`](../../src/nonebot_plugin_jmdownloader/migration.py) | 启动时把旧 JSON 数据迁移到当前布局并保留备份 | 运行期配置变更 |
+| [旧数据迁移](../../src/nonebot_plugin_jmdownloader/infra/migration.py) | 启动时把旧 JSON 数据迁移到当前布局并保留备份 | 运行期配置变更 |
 
 ## 运行时组装
 
-插件导入时依次发生：
-
-1. NoneBot 读取 `PluginConfig`；
-2. 旧数据迁移先于 handler 注册执行；
-3. `bot/dependencies.py` 使用 localstore 路径构造一个共享 `JMService`、一个 `DataManager` 和一个 `SessionCache`；
-4. Bot 启动时后台预热 JM client，不阻塞启动；
-5. handler 通过 `Depends` 获取共享服务，按注册顺序执行前置检查，并在共享缓存租约内完成输出准备和上传；
-6. apscheduler 每周一 00:00 重置已记录用户的下载次数；每天 03:00 等待已有缓存租约退出后，独占重建插件缓存目录。
+1. 插件导入时，`JmStorage` 先迁移和加载业务数据，然后注册命令、启动钩子和定时任务。
+2. `bot/runtime.py` 的同步 getter 组装并复用存储、JM 客户端、下载服务、缓存和搜索会话。启动钩子让 JM 客户端在后台预热。
+3. 命令仅通过 `Depends` 解析本次事件参数，在 handler 内调用共享 getter，并在缓存租约内完成准备与上传。
+4. APScheduler 在每周一 00:00 重置已记录用户额度，每天 03:00 等待活动租约结束后清理缓存。
 
 同步 `jmcomic` 调用和文件验证通过 `asyncio.to_thread` 离开事件循环。对外接口保持异步，但不假设上游库本身是异步实现。
 
@@ -50,7 +50,7 @@ data_dir/
 └── user.json               # 已记录用户的剩余下载次数
 ```
 
-`DataManager` 启动时加载全局限制和用户数据，群配置按需加载到内存。所有写入使用原子替换。旧版 `jmcomic_data.json`、`group.json` 或 `config.json` 只在当前布局不存在时迁移，并保留 `.bak`。
+`JmStorage` 启动时加载全局限制和用户数据，群配置按需加载到内存。所有写入使用原子替换。旧版 `jmcomic_data.json`、`group.json` 或 `config.json` 只在当前布局不存在时迁移，并保留 `.bak`。
 
 ### 临时缓存
 
@@ -61,19 +61,19 @@ data_dir/
 ### 内存状态
 
 - 搜索会话以用户 ID 为 key，默认 TTL 30 分钟；
-- `DataManager` 缓存已访问的群配置；
-- `JMService` 持有基础 photo/album option 和由它们建立的 client 缓存；
-- `JMService` 持有一把进程内异步读写锁：下载/上传共享读取，定时清理独占写入；
+- `JmStorage` 缓存已访问的群配置；
+- `JmClient` 持有基础 photo/album option 和由它们建立的 client 缓存；
+- `OutputCache` 持有一把进程内异步读写锁：下载/上传共享读取，定时清理独占写入；
 - 输出路径锁只在准备过程有使用者时存在，完成后从锁表清理。
 
 这些状态都只在单个 Bot 进程内协调。若未来部署多个进程或多个实例，同一路径锁、搜索会话和群配置缓存不会跨进程同步。
 
 ## 关键运行流
 
-- 查询：命令参数 → `JMService.get_photo/get_album` → 格式化信息 → OneBot 消息；
+- 查询：命令参数 → `JmClient.get_photo/get_album` → 格式化信息 → OneBot 消息；
 - 搜索：JM 搜索页 → `SearchSession` 缓存 ID 与翻页位置 → 并发获取详情/封面 → 过滤限制 tag → 合并转发消息；
 - 下载：权限/额度/内容检查 → 取得[缓存共享租约](flows/cache-lifecycle.md) → [准备并验证输出](flows/output-preparation.md) → OneBot 群或私聊文件上传 → 释放租约 → handler 链继续执行；
-- 管理：群开关、文件夹、黑名单和全局限制命令 → `DataManager` → 原子 JSON 写入；
+- 管理：群开关、文件夹、黑名单和全局限制命令 → `JmStorage` → 原子 JSON 写入；
 - 定时维护：每周重置下载次数；每天取得缓存独占权后删除并重建下载缓存。
 
 ## 质量目标和约束

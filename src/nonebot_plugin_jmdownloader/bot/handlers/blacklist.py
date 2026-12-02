@@ -14,8 +14,8 @@ from nonebot.adapters.onebot.v11 import (
 from nonebot.matcher import Matcher
 from nonebot.permission import SUPERUSER
 
-from .. import DataManagerDep
-from ..dependencies import TargetUserId
+from ..runtime import get_storage
+from .depends import TargetUserId
 
 # region 事件处理函数
 
@@ -45,12 +45,12 @@ async def ban_user_handler(
     event: GroupMessageEvent,
     matcher: Matcher,
     target_id: TargetUserId,
-    dm: DataManagerDep,
 ):
     """将用户加入当前群的黑名单"""
-    group_config = dm.get_group(event.group_id)
+    storage = get_storage()
+    group_config = storage.get_group(event.group_id)
     group_config.blacklist.add(str(target_id))
-    dm.save_group(event.group_id)
+    storage.save_group(event.group_id)
     await matcher.finish(MessageSegment.at(target_id) + "已加入本群jm黑名单")
 
 
@@ -58,20 +58,19 @@ async def unban_user_handler(
     event: GroupMessageEvent,
     matcher: Matcher,
     target_id: TargetUserId,
-    dm: DataManagerDep,
 ):
     """将用户移出当前群的黑名单"""
-    group_config = dm.get_group(event.group_id)
+    storage = get_storage()
+    group_config = storage.get_group(event.group_id)
     group_config.blacklist.discard(str(target_id))
-    dm.save_group(event.group_id)
+    storage.save_group(event.group_id)
     await matcher.finish(MessageSegment.at(target_id) + "已移出本群jm黑名单")
 
 
-async def list_blacklist_handler(
-    event: GroupMessageEvent, matcher: Matcher, dm: DataManagerDep
-):
+async def list_blacklist_handler(event: GroupMessageEvent, matcher: Matcher):
     """列出当前群的黑名单列表"""
-    group_config = dm.get_group(event.group_id)
+    storage = get_storage()
+    group_config = storage.get_group(event.group_id)
     if not group_config.blacklist:
         await matcher.finish("当前群的jm黑名单列表为空")
 

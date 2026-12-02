@@ -1,8 +1,16 @@
 """PDF 处理工具"""
 
 import asyncio
+import hashlib
 import random
 import struct
+import time
+from pathlib import Path
+
+from loguru import logger
+
+from ..models import OutputFormat
+from .output_password import validate_output_file
 
 
 def modify_pdf_md5(original_pdf_path: str, output_path: str) -> bool:
@@ -46,36 +54,20 @@ def modify_pdf_md5(original_pdf_path: str, output_path: str) -> bool:
         return False
 
 
-async def modify_pdf_md5_async(original_pdf_path: str, output_path: str) -> bool:
-    """异步版本的 modify_pdf_md5"""
-    return await asyncio.to_thread(modify_pdf_md5, original_pdf_path, output_path)
-
-
-async def prepare_pdf_with_unique_md5(
-    src_path: str,
-    cache_dir: str,
-    photo_id: str,
-) -> str | None:
-    """复制 PDF 并修改 MD5，生成唯一文件名
-
-    Args:
-        src_path: 源 PDF 文件路径
-        cache_dir: 缓存目录
-        photo_id: 用于生成文件名的 ID
-
-    Returns:
-        新文件路径，失败返回 None
-    """
-    import hashlib
-    import random
-    import time
-    from pathlib import Path
-
-    random_suffix = hashlib.md5(
-        str(time.time() + random.random()).encode()
+async def prepare_verified_pdf_copy(
+    source: Path, name: str, password: str | None
+) -> Path | None:
+    """生成不同 MD5 的 PDF 副本，验证失败时删除副本。"""
+    suffix = hashlib.md5(
+        str(time.time() + random.random()).encode(), usedforsecurity=False
     ).hexdigest()[:8]
-    dest_path = Path(cache_dir) / f"{photo_id}_{random_suffix}.pdf"
-
-    if await modify_pdf_md5_async(src_path, str(dest_path)):
-        return str(dest_path)
+    copy_path = source.with_name(f"{name}_{suffix}.pdf")
+    if not await asyncio.to_thread(modify_pdf_md5, str(source), str(copy_path)):
+        return None
+    if await asyncio.to_thread(
+        validate_output_file, copy_path, OutputFormat.PDF, password
+    ):
+        return copy_path
+    await asyncio.to_thread(copy_path.unlink, missing_ok=True)
+    logger.error(f"修改 MD5 后 PDF 密码状态验证失败: {copy_path}")
     return None

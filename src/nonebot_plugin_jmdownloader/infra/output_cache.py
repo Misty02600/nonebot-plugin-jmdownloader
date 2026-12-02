@@ -8,15 +8,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import aiorwlock
+from loguru import logger
 
-from ..core.enums import OutputFormat
+from ..models import OutputFormat
 from .output_password import validate_output_file
-
-if TYPE_CHECKING:
-    from loguru import Logger
 
 
 @dataclass
@@ -32,11 +29,9 @@ class OutputCache:
         self,
         cache_dir: str | Path,
         output_format: OutputFormat,
-        logger: Logger,
     ):
         self.output_dir = Path(cache_dir)
         self._output_format = output_format
-        self._logger = logger
         self._cache_lock = aiorwlock.RWLock()
         self._output_locks: dict[Path, _OutputLockEntry] = {}
 
@@ -79,7 +74,7 @@ class OutputCache:
         try:
             await asyncio.to_thread(output_path.unlink, missing_ok=True)
         except OSError:
-            self._logger.exception(f"清理无效输出失败: {output_path}")
+            logger.exception(f"清理无效输出失败: {output_path}")
 
     async def prepare(
         self,
@@ -113,7 +108,7 @@ class OutputCache:
                 await asyncio.to_thread(output_path.unlink, missing_ok=True)
                 await download()
                 if not await asyncio.to_thread(output_path.is_file):
-                    self._logger.error(
+                    logger.error(
                         f"下载后输出文件不存在: {output_path}，可能是 "
                         f"{self._output_format} 插件执行失败"
                     )
@@ -127,7 +122,7 @@ class OutputCache:
                     password,
                 )
                 if not is_valid:
-                    self._logger.error(
+                    logger.error(
                         f"输出文件密码状态验证失败: id={content_id}, "
                         f"format={self._output_format}, path={output_path}"
                     )
@@ -136,7 +131,7 @@ class OutputCache:
 
                 return True
             except Exception:
-                self._logger.exception(
+                logger.exception(
                     f"准备输出失败: id={content_id}, "
                     f"format={self._output_format}, path={output_path}"
                 )

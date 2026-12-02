@@ -8,41 +8,34 @@ from nonebot import on_command
 from nonebot.adapters.onebot.v11 import (
     ActionFailed,
     Bot,
-    Message,
     MessageEvent,
-    MessageSegment,
 )
 from nonebot.matcher import Matcher
 
-from ...infra import blur_image_async
-from ...infra.jm_service import AvatarDownloadError
-from .. import JmServiceDep
-from ..dependencies import Photo
-from ..nonebot_utils import send_forward_msg
+from ...infra.jm_client import AvatarDownloadError
+from ..runtime import get_jm_client
 from .common import group_enabled_check, private_enabled_check
+from .depends import Photo
+from .messages import photo_result_node, send_forward_msg
 
 # region 事件处理函数
 
 
-async def query_handler(
-    bot: Bot, event: MessageEvent, matcher: Matcher, photo: Photo, jm: JmServiceDep
-):
+async def query_handler(bot: Bot, event: MessageEvent, matcher: Matcher, photo: Photo):
     """处理查询请求（群聊和私聊都触发）"""
+    client = get_jm_client()
     album: JmAlbumDetail | None = None
     if not photo.is_single_album:
-        album = await jm.get_album_from_photo(photo)
-
-    message = Message()
-    message += jm.format_photo_info(photo, album)
+        album = await client.get_album(photo.album_id)
 
     try:
-        avatar_bytes = await jm.download_avatar(photo.id)
-        avatar_bytes = await blur_image_async(avatar_bytes)
-        message += MessageSegment.image(avatar_bytes)
+        avatar = await client.download_avatar(photo.id)
     except AvatarDownloadError:
-        pass
+        avatar = None
 
-    message_node = MessageSegment.node_custom(int(bot.self_id), "jm查询结果", message)
+    message_node = await photo_result_node(
+        bot.self_id, "jm查询结果", photo, avatar, album
+    )
 
     try:
         await send_forward_msg(bot, event, [message_node])

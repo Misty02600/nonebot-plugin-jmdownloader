@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from jmcomic import JmOption, create_option_by_str
 
-from ..core.enums import OutputFormat
+from ..models import OutputFormat
 
 DownloadMode = Literal["photo", "album"]
 
@@ -17,16 +18,13 @@ DownloadMode = Literal["photo", "album"]
 class JMOptionContext:
     """用于构造 jmcomic option 的配置。"""
 
-    cache_dir: str
+    cache_dir: Path
     output_format: OutputFormat = OutputFormat.PDF
-    zip_password: str | None = None
-    pdf_password: str | None = None
     log: bool = False
     proxies: str = "system"
     thread_count: int = 10
     username: str | None = None
     password: str | None = None
-    modify_md5: bool = False
 
 
 def _build_plugin_block(config: JMOptionContext, mode: DownloadMode, quote) -> str:
@@ -43,7 +41,7 @@ def _build_plugin_block(config: JMOptionContext, mode: DownloadMode, quote) -> s
             return f"""  {hook}:
     - plugin: img2pdf
       kwargs:
-        pdf_dir: {quote(config.cache_dir)}
+        pdf_dir: {quote(config.cache_dir.as_posix())}
         filename_rule: {quote(filename_rule)}
 """
         case OutputFormat.ZIP:
@@ -51,7 +49,7 @@ def _build_plugin_block(config: JMOptionContext, mode: DownloadMode, quote) -> s
             return f"""  {hook}:
     - plugin: zip
       kwargs:
-        zip_dir: {quote(config.cache_dir)}
+        zip_dir: {quote(config.cache_dir.as_posix())}
         filename_rule: {quote(filename_rule)}
         level: {level}
         suffix: zip
@@ -101,7 +99,7 @@ download:
     image: {config.thread_count}
 
 dir_rule:
-  base_dir: {quote(config.cache_dir)}
+  base_dir: {quote(config.cache_dir.as_posix())}
   rule: Bd_Pid
 
 plugins:

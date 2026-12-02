@@ -3,6 +3,7 @@
 JMComic 搜索、下载插件，支持全局屏蔽 jm 号和 tag，仅支持 OnebotV11 协议。
 """
 
+from nonebot import require
 from nonebot.plugin import PluginMetadata
 
 from .config import PluginConfig
@@ -21,18 +22,7 @@ __plugin_meta__ = PluginMetadata(
     extra={"author": "Misty02600 <xiao02600@gmail.com>"},
 )
 
-# 检测并迁移旧数据
-from .migration import run_migration
+require("nonebot_plugin_localstore")
+require("nonebot_plugin_apscheduler")
 
-run_migration()
-
-# 导入命令模块以注册所有命令处理器
-from .bot.handlers import (  # noqa: F401
-    ban_id_tag,
-    blacklist,
-    download,
-    group_control,
-    query,
-    scheduled,
-    search,
-)
+from . import bot as bot

@@ -4,7 +4,7 @@ from typing import Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .core.enums import GroupListMode, OutputFormat
+from .models import GroupListMode, OutputFormat
 
 
 class PluginConfig(BaseModel):

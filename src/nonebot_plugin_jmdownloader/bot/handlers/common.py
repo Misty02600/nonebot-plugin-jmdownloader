@@ -7,8 +7,7 @@
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
 from nonebot.matcher import Matcher
 
-from .. import DataManagerDep
-from ..dependencies import plugin_config
+from ..runtime import get_storage, plugin_config
 
 
 async def private_enabled_check(event: PrivateMessageEvent, matcher: Matcher):
@@ -17,10 +16,9 @@ async def private_enabled_check(event: PrivateMessageEvent, matcher: Matcher):
         await matcher.finish("私聊功能已禁用")
 
 
-async def group_enabled_check(
-    event: GroupMessageEvent, matcher: Matcher, dm: DataManagerDep
-):
+async def group_enabled_check(event: GroupMessageEvent, matcher: Matcher):
     """群聊启用检查：群未启用时终止（仅群聊触发）"""
-    group = dm.get_group(event.group_id)
-    if not group.is_enabled(dm.group_mode):
+    storage = get_storage()
+    group = storage.get_group(event.group_id)
+    if not group.is_enabled(storage.group_mode):
         await matcher.finish("当前群聊未开启该功能")
