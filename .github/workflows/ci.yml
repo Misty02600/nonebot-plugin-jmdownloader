@@ -31,7 +31,7 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.11"
-          version: "0.11.29"
+          version: "0.11.33"
 
       - name: Install dependencies
         run: uv sync --only-group lint
@@ -55,7 +55,7 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.11"
-          version: "0.11.29"
+          version: "0.11.33"
 
       - name: Install dependencies
         run: uv sync --no-dev --group type --all-extras
@@ -84,7 +84,7 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-          version: "0.11.29"
+          version: "0.11.33"
 
       - name: Install dependencies
         run: uv sync --no-dev --group test
